@@ -1,0 +1,4 @@
+id: incompat
+title: Incompat Test Course
+version: 0.1.0
+core: ">=99.0.0"

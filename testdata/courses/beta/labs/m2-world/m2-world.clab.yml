@@ -1,0 +1,4 @@
+name: m2-world
+topology:
+  nodes:
+    n1: {kind: linux, image: "alpine:3.21"}

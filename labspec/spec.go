@@ -49,7 +49,9 @@ func (d Duration) Std() time.Duration { return time.Duration(d) }
 
 // Manifest is the content of lab.yaml.
 type Manifest struct {
-	ID       string `yaml:"id" json:"id"`
+	ID string `yaml:"id" json:"id"`
+	// Course is the id of the course the lab belongs to; LoadCourse fills it when lab.yaml omits it.
+	Course   string `yaml:"course" json:"course,omitempty"`
 	Module   string `yaml:"module" json:"module"`
 	Title    string `yaml:"title" json:"title"`
 	Summary  string `yaml:"summary" json:"summary"`
