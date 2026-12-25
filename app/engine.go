@@ -34,8 +34,11 @@ func newEngine(o Options, out io.Writer, dockerContext string, color bool) (*lab
 	d := &runner.Docker{Context: ctx, ClabImage: runner.ClabImage(os.Getenv), HostImage: runner.HostImage(version, os.Getenv),
 		SwitchImage: runner.SwitchImage(version, os.Getenv), IbsimImage: runner.IbsimImage(version, os.Getenv), PortSpeed: runner.PortSpeed(ctx, os.Getenv),
 		TimeScale: runner.TimeScale(ctx, os.Getenv), StallMs: runner.StallMs(ctx, os.Getenv)}
+	// A top-level progress.json marks rdma's home (GuardHome), so core's progress lives below courses/. "_embedded"
+	// is not a valid course id.
+	progress := &course.File{Path: filepath.Join(home, "courses", "_embedded", "progress.json")}
 	return &lab.Engine{
-		Labs: all, Exec: d, Clab: d, Store: lab.Store{Path: filepath.Join(home, "state.json")}, Progress: &course.File{Path: filepath.Join(home, "progress.json")}, Home: home, Context: ctx,
+		Labs: all, Exec: d, Clab: d, Store: lab.Store{Path: filepath.Join(home, "state.json")}, Progress: progress, Home: home, Context: ctx,
 		Telemetry: lab.TelemetryConfig{Getenv: os.Getenv, Dashboards: o.Course.Dashboards},
 		Out:       out, Color: color,
 		Now: time.Now, Sleep: time.Sleep, Rand: randSuffix, Confirm: confirm,

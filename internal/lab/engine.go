@@ -147,7 +147,7 @@ func (e *Engine) announceGrafana(ctx context.Context, url string) {
 func (e *Engine) lock(ctx context.Context) (func(), error) { return LockHome(ctx, e.Home, e.LockWait) }
 
 // ResolveHome returns $MIRA_LAB_HOME or ~/.mira-lab. It must be absolute, free of ':' (docker -v syntax), not $HOME
-// itself and not ~/.mira, which belongs to clab-mira-rdma. On darwin it must lie under $HOME, the only tree Colima
+// itself and not ~/.mira or anything under it (also through symlinks), which belongs to clab-mira-rdma. On darwin it must lie under $HOME, the only tree Colima
 // shares with the VM. The home variable of clab-mira-rdma is never read.
 func ResolveHome(getenv func(string) string, goos string) (string, error) {
 	user := getenv("HOME")
@@ -167,8 +167,8 @@ func ResolveHome(getenv func(string) string, goos string) (string, error) {
 		return "", fmt.Errorf("MIRA_LAB_HOME %q must not contain ':'", home)
 	case user != "" && home == filepath.Clean(user):
 		return "", fmt.Errorf("MIRA_LAB_HOME must not be $HOME itself (%s): use a subdirectory", home)
-	case user != "" && home == filepath.Join(user, ".mira"):
-		return "", fmt.Errorf("MIRA_LAB_HOME %q is the home of clab-mira-rdma: use another directory", home)
+	case user != "" && inRdmaHome(home, filepath.Join(user, ".mira"), goos):
+		return "", fmt.Errorf("MIRA_LAB_HOME %q is inside the home of clab-mira-rdma: use another directory", home)
 	}
 	if goos == "darwin" {
 		if rel, err := filepath.Rel(filepath.Clean(user), home); user == "" || err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
@@ -176,6 +176,42 @@ func ResolveHome(getenv func(string) string, goos string) (string, error) {
 		}
 	}
 	return home, nil
+}
+
+// inRdmaHome reports whether home is rdma or lies under it. The path text covers an rdma home that does not exist
+// yet (ignoring case on darwin); file identity of home's existing ancestors covers symlinks and other aliases.
+func inRdmaHome(home, rdma, goos string) bool {
+	h, r := home, rdma
+	if goos == "darwin" {
+		h, r = strings.ToLower(h), strings.ToLower(r)
+	}
+	if h == r || strings.HasPrefix(h, r+string(filepath.Separator)) {
+		return true
+	}
+	ri, err := os.Stat(rdma)
+	if err != nil {
+		return false
+	}
+	within := func(p string) bool {
+		for ; ; p = filepath.Dir(p) {
+			if fi, err := os.Stat(p); err == nil && os.SameFile(fi, ri) {
+				return true
+			}
+			if p == filepath.Dir(p) {
+				return false
+			}
+		}
+	}
+	if within(home) {
+		return true
+	}
+	// A symlink into a subdirectory of rdma only shows in the ancestors of its target.
+	for p := home; p != filepath.Dir(p); p = filepath.Dir(p) {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return within(real)
+		}
+	}
+	return false
 }
 
 // GuardHome fails if home looks like clab-mira-rdma's (a top-level progress.json, which core never writes there).

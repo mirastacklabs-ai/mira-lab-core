@@ -5,6 +5,7 @@ package app
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/runner"
 )
@@ -166,6 +168,38 @@ func TestEngineRefusesRdmaLayout(t *testing.T) {
 	}
 	if _, err := newEngine(Options{}, io.Discard, "", false); err == nil || !strings.Contains(err.Error(), "clab-mira-rdma") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+type upClab struct{}
+
+func (upClab) Deploy(context.Context, string, string, string) error  { return nil }
+func (upClab) Destroy(context.Context, string, string, string) error { return nil }
+func (upClab) Containers(context.Context, string) ([]runner.Container, error) {
+	return nil, nil
+}
+func (upClab) Remove(context.Context, []string) error { return nil }
+func (upClab) Run(context.Context, string, string, time.Duration) (string, int, error) {
+	return "", 0, nil
+}
+
+func TestEngineSurvivesOwnProgress(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MIRA_LAB_HOME", home)
+	o := Options{Course: Course{Labs: os.DirFS("../testdata/courses/alpha/labs")}}
+	e, err := newEngine(o, io.Discard, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Exec, e.Clab = upClab{}, upClab{}
+	if err := e.Start(context.Background(), "m1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "courses", "_embedded", "progress.json")); err != nil {
+		t.Errorf("progress not recorded: %v", err)
+	}
+	if _, err := newEngine(o, io.Discard, "", false); err != nil {
+		t.Errorf("second command refused: %v", err)
 	}
 }
 
