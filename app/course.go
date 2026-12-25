@@ -83,7 +83,7 @@ func (b engineBackend) RedoTask(ctx context.Context, task string) error {
 func newCourse(o Options, st streams, tty bool) *cobra.Command {
 	var dockerContext string
 	var noColor bool
-	backend := func(courseID, name string, onActive bool) (courseBackend, string, error) {
+	backend := func(courseID, name string, onActive, docker bool) (courseBackend, string, error) {
 		cat, err := openCatalog(o, os.Getenv)
 		if err != nil {
 			return nil, "", err
@@ -129,7 +129,12 @@ func newCourse(o Options, st streams, tty bool) *cobra.Command {
 		if err != nil {
 			return nil, "", err
 		}
-		e, err := newEngine(o, c, st, dockerContext, tty && !noColor)
+		var e *lab.Engine
+		if docker {
+			e, err = newEngine(o, c, st, dockerContext, tty && !noColor)
+		} else { // progress only: docker may be missing or hung
+			e, err = engineOn(o, c, st, "", tty && !noColor)
+		}
 		if err != nil {
 			return nil, "", err
 		}
@@ -142,8 +147,9 @@ func newCourse(o Options, st streams, tty bool) *cobra.Command {
 }
 
 // backendFunc builds the backend of the course with courseID ("" = the current one), or, when lab is given, of that
-// lab's course; it returns the lab's plain id. With onActive the course of the active lab, if any, is the one.
-type backendFunc func(courseID, lab string, onActive bool) (courseBackend, string, error)
+// lab's course; it returns the lab's plain id. With onActive the course of the active lab, if any, is the one. Without
+// docker the backend only reads and changes recorded progress.
+type backendFunc func(courseID, lab string, onActive, docker bool) (courseBackend, string, error)
 
 // newCourseWith builds the command tree on backend; manage are the commands on the installed courses.
 func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, flags func(*cobra.Command)) *cobra.Command {
@@ -158,9 +164,9 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 		return f(ctx)
 	}
 	// runOn builds the backend of the selected course (onActive: of the active lab's) and runs f.
-	runOn := func(onActive bool, f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
+	runOn := func(onActive, docker bool, f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
 		return func(_ *cobra.Command, args []string) error {
-			b, _, err := backend(courseID, "", onActive)
+			b, _, err := backend(courseID, "", onActive, docker)
 			if err != nil {
 				return err
 			}
@@ -168,7 +174,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 		}
 	}
 	run := func(f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
-		return runOn(false, f)
+		return runOn(false, false, f)
 	}
 	// progressMap is the curriculum map of the backend's course.
 	progressMap := func(b courseBackend) (course.Map, *course.Progress, error) {
@@ -213,7 +219,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 			if len(args) == 1 {
 				name = args[0]
 			}
-			b, id, err := backend(courseID, name, false)
+			b, id, err := backend(courseID, name, false, true)
 			if err != nil {
 				return err
 			}
@@ -238,7 +244,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 	resume.Flags().BoolVar(&noTelemetry, "no-telemetry", false, "do not add the VictoriaMetrics and Grafana nodes")
 
 	redo := &cobra.Command{Use: "redo <task>", Short: "Reset the active lab and redo a task from a clean state", Args: cobra.ExactArgs(1),
-		RunE: runOn(true, func(ctx context.Context, b courseBackend, args []string) error { return b.RedoTask(ctx, args[0]) })}
+		RunE: runOn(true, true, func(ctx context.Context, b courseBackend, args []string) error { return b.RedoTask(ctx, args[0]) })}
 
 	export := &cobra.Command{Use: "export", Short: "Export a progress summary (markdown or JSON)", Args: cobra.NoArgs,
 		RunE: run(func(_ context.Context, b courseBackend, _ []string) error {
@@ -275,7 +281,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 					qualified = id // names its course, like resume
 				}
 			}
-			b, labID, err := backend(courseID, qualified, false)
+			b, labID, err := backend(courseID, qualified, false, false)
 			if err != nil {
 				return err
 			}

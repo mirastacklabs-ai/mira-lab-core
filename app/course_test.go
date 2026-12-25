@@ -96,7 +96,7 @@ func courseFixture(t *testing.T) *fakeBackend {
 func runCourse(t *testing.T, b *fakeBackend, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	c := newCourseWith(streams{out: &out}, nil, func(_, name string, _ bool) (courseBackend, string, error) { return b, name, nil }, nil)
+	c := newCourseWith(streams{out: &out}, nil, func(_, name string, _, _ bool) (courseBackend, string, error) { return b, name, nil }, nil)
 	c.SetOut(&out)
 	c.SetArgs(args)
 	err := c.Execute()

@@ -265,7 +265,7 @@ func TestLabCommandsFailWhenTheContextCannotBeChecked(t *testing.T) {
 	installCopy(t, "alpha")
 	t.Setenv("MIRA_DOCKER_CONTEXT", "")
 	stubContext(t, "permission denied", errors.New("exit status 1"))
-	for _, args := range [][]string{{"lab", "start", "alpha/m1-hello"}, {"lab", "stop", "--force"}, {"lab", "status"}, {"course"}} {
+	for _, args := range [][]string{{"lab", "start", "alpha/m1-hello"}, {"lab", "stop", "--force"}, {"lab", "status"}, {"course", "redo", "t1"}} {
 		code, _, errs := runApp(Options{}, args...)
 		if code != 2 || !strings.Contains(errs, "permission denied") || !strings.Contains(errs, "--context") {
 			t.Errorf("%v: code %d, stderr %q", args, code, errs)
@@ -282,5 +282,46 @@ func TestVMUpNamesABrokenCourse(t *testing.T) {
 	code, _, errs := runApp(Options{}, "vm", "up")
 	if code != 0 || !strings.Contains(errs, "note: course bad is broken, its vm needs are not counted\n") {
 		t.Errorf("code %d, stderr %q", code, errs)
+	}
+}
+
+// hangingDocker puts a docker that never answers on PATH and makes this a Mac.
+func hangingDocker(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	// No exec: the child keeps the pipes open after the shell is killed, like a docker CLI plugin.
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nsleep 10\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("MIRA_DOCKER_CONTEXT", "")
+	old := hostOS
+	t.Cleanup(func() { hostOS = old; resetContextLookups() })
+	hostOS = "darwin"
+}
+
+func TestCommandsWithoutDockerIgnoreAHangingDocker(t *testing.T) {
+	installCopy(t, "alpha")
+	hangingDocker(t)
+	for _, args := range [][]string{
+		{"course", "use", "alpha"}, {"course", "list"}, {"lab", "list"}, {"course"}, {"course", "export"},
+		{"course", "forget", "--yes"}, {"course", "check", "../testdata/courses/alpha"}, {"version"},
+		{"course", "add", "../testdata/courses/beta"}, {"course", "remove", "beta"},
+	} {
+		start := time.Now()
+		code, _, errs := runApp(Options{}, args...)
+		if d := time.Since(start); code != 0 || d > 2*time.Second {
+			t.Errorf("%v: code %d after %v, stderr %q", args, code, d, errs)
+		}
+	}
+}
+
+func TestLabCommandGivesUpOnAHangingDocker(t *testing.T) {
+	installCopy(t, "alpha")
+	hangingDocker(t)
+	start := time.Now()
+	code, _, errs := runApp(Options{}, "lab", "status")
+	if d := time.Since(start); code != 2 || d > 6*time.Second || !strings.Contains(errs, "--context") {
+		t.Errorf("code %d after %v, stderr %q", code, d, errs)
 	}
 }

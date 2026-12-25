@@ -177,6 +177,7 @@ var inspectContext = func(ctx context.Context, name string) (string, error) {
 	var stderr strings.Builder
 	cmd := exec.CommandContext(ctx, "docker", "context", "inspect", name)
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Second // a plugin that outlives docker must not keep the pipe, and the command, open
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		err = ctx.Err()

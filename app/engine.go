@@ -15,8 +15,18 @@ import (
 )
 
 // newEngine builds the lab engine of course c (nil = no course), shared by `mira lab`, `mira course` and `mira mcp`.
-// Flags and the environment are read when it is called, so build it per command run.
+// Flags and the environment are read when it is called, so build it per command run. It asks docker for the default
+// context, so a command that only works on the learner's files uses engineOn instead.
 func newEngine(o Options, c *catalog.Course, st streams, dockerContext string, color bool) (*lab.Engine, error) {
+	ctx, err := dockerContextFor(dockerContext, os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	return engineOn(o, c, st, ctx, color)
+}
+
+// engineOn is newEngine on the docker context ctx, which it takes as it is.
+func engineOn(o Options, c *catalog.Course, st streams, ctx string, color bool) (*lab.Engine, error) {
 	layout, err := homeLayout(os.Getenv)
 	if err != nil {
 		return nil, err
@@ -45,10 +55,6 @@ func newEngine(o Options, c *catalog.Course, st streams, dockerContext string, c
 			}
 			return now.Labs, nil
 		}
-	}
-	ctx, err := dockerContextFor(dockerContext, os.Getenv)
-	if err != nil {
-		return nil, err
 	}
 	d := &runner.Docker{Context: ctx, ClabImage: runner.ClabImage(os.Getenv),
 		Images: runner.Images(images, o.Build.withDefaults().Version, os.Getenv), PortSpeed: runner.PortSpeed(ctx, os.Getenv),
