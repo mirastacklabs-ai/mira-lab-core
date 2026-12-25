@@ -468,3 +468,10 @@ func TestRunTTYOnlyForCharDevice(t *testing.T) {
 		t.Errorf("doctor on a buffer: %q", out)
 	}
 }
+
+func TestLabStartNameHelp(t *testing.T) {
+	_, out, _ := runApp(Options{}, "lab", "start", "--help")
+	if !strings.Contains(out, "default mira-<course>-<lab-id>") {
+		t.Errorf("help: %q", out)
+	}
+}

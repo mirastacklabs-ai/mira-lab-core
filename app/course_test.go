@@ -96,7 +96,7 @@ func courseFixture(t *testing.T) *fakeBackend {
 func runCourse(t *testing.T, b *fakeBackend, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	c := newCourseWith(streams{out: &out}, nil, func(_, name string) (courseBackend, string, error) { return b, name, nil }, nil)
+	c := newCourseWith(streams{out: &out}, nil, func(_, name string, _ bool) (courseBackend, string, error) { return b, name, nil }, nil)
 	c.SetOut(&out)
 	c.SetArgs(args)
 	err := c.Execute()
@@ -429,5 +429,52 @@ func TestDoctorCoursesRow(t *testing.T) {
 	}
 	if s := rep.Summary; s.Pass+s.Warn+s.Fail+s.Skip != len(rep.Checks) {
 		t.Errorf("summary %+v", s)
+	}
+}
+
+func TestCourseForgetQualifiedName(t *testing.T) {
+	home := installCopy(t, "alpha", "beta")
+	path := filepath.Join(home, "courses", "beta", "progress.json")
+	p := course.NewProgress()
+	p.Labs["m1-hello"] = &course.LabProgress{}
+	if err := (course.File{Path: path}).Save(p); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := runApp(Options{}, "course", "forget", "beta/m1", "--yes"); code != 0 {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errs)
+	}
+	if p, err := (course.File{Path: path}).Load(); err != nil || len(p.Labs) != 0 {
+		t.Errorf("beta %v %v", p, err)
+	}
+}
+
+func TestCourseFlagMustAgreeWithQualifiedName(t *testing.T) {
+	installCopy(t, "alpha", "beta")
+	for _, args := range [][]string{
+		{"lab", "--context", "none", "verify", "--course", "beta", "alpha/m1"},
+		{"course", "--context", "none", "resume", "--course", "beta", "alpha/m1"},
+		{"course", "--context", "none", "forget", "--course", "beta", "alpha/m1", "--yes"},
+	} {
+		code, _, errs := runApp(Options{}, args...)
+		if code != 2 || !strings.Contains(errs, "--course beta disagrees with alpha/m1") {
+			t.Errorf("%v: code=%d err=%q", args, code, errs)
+		}
+	}
+}
+
+// redo targets the running lab, so it acts in that lab's course, not the current one.
+func TestCourseRedoUsesActiveLabsCourse(t *testing.T) {
+	home := installCopy(t, "alpha", "beta")
+	if err := os.WriteFile(filepath.Join(home, "current"), []byte("alpha\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeActive(t, home, "ctx1", "beta", "m1-hello")
+	code, _, errs := runApp(Options{}, "course", "--context", "ctx1", "redo", "nope")
+	if code != 2 || !strings.Contains(errs, `lab m1-hello has no task "nope"`) {
+		t.Errorf("code=%d err=%q", code, errs)
+	}
+	code, _, errs = runApp(Options{}, "course", "--context", "ctx1", "redo", "--course", "alpha", "t1")
+	if code != 2 || !strings.Contains(errs, "--course alpha disagrees with the active lab beta/m1-hello") {
+		t.Errorf("code=%d err=%q", code, errs)
 	}
 }

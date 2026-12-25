@@ -820,3 +820,53 @@ func TestStartUsesFreshLabs(t *testing.T) {
 		t.Errorf("err = %v, deployed %v", err, h.clab.deployed)
 	}
 }
+
+// stop --force on a lab the engine cannot destroy (its course is missing or broken) still removes its containers.
+func TestStopForceRemovesContainersWithoutCourse(t *testing.T) {
+	h := newHarness(t)
+	courseEngine(t, h, "beta")
+	if err := h.e.Start(context.Background(), "m1-hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	h.e.Labs = nil // the course is gone
+	if err := h.e.Stop(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if h.clab.removed != 1 || h.clab.alive {
+		t.Errorf("removed %d, alive %v", h.clab.removed, h.clab.alive)
+	}
+}
+
+func TestForgetProgressByAlias(t *testing.T) {
+	for _, name := range []string{"m1", "M1-HELLO"} {
+		h := newHarness(t)
+		courseEngine(t, h, "beta")
+		p := course.NewProgress()
+		p.Labs["m1-hello"], p.Labs["m2-world"] = &course.LabProgress{}, &course.LabProgress{}
+		if err := h.e.Progress.Save(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.e.ForgetProgress(context.Background(), name); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := h.e.Progress.Load(); err != nil || p.Labs["m1-hello"] != nil || p.Labs["m2-world"] == nil {
+			t.Errorf("forget %s: %v %v", name, p, err)
+		}
+	}
+}
+
+func TestActiveWithoutRecordedCourse(t *testing.T) {
+	h := newHarness(t)
+	if err := h.e.Start(context.Background(), h.e.Labs[0].ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	courseEngine(t, h, "beta")
+	const want = "no course recorded for the active lab; run mira lab stop --force"
+	if _, _, err := h.e.Check(context.Background(), ""); err == nil || err.Error() != want {
+		t.Errorf("err = %v", err)
+	}
+	h.e.Course, h.e.Labs = "", nil
+	if _, _, err := h.e.Check(context.Background(), ""); err == nil || err.Error() != want {
+		t.Errorf("without a course: %v", err)
+	}
+}

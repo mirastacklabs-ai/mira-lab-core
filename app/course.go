@@ -79,16 +79,31 @@ func (b engineBackend) Confirm(p string) bool { return b.Engine.Confirm != nil &
 func newCourse(o Options, st streams, tty bool) *cobra.Command {
 	var dockerContext string
 	var noColor bool
-	backend := func(courseID, name string) (courseBackend, string, error) {
+	backend := func(courseID, name string, onActive bool) (courseBackend, string, error) {
 		cat, err := openCatalog(o, os.Getenv)
 		if err != nil {
 			return nil, "", err
 		}
-		var c *catalog.Course
+		var c, active *catalog.Course
+		if onActive {
+			if active, err = courseForActive(cat, dockerContextFor(dockerContext, os.Getenv)); err != nil {
+				return nil, "", err
+			}
+		}
 		switch {
+		case active != nil: // the command targets the running lab
+			if courseID != "" && !strings.EqualFold(courseID, active.ID) {
+				st, err := lab.Store{Path: cat.Layout.State()}.Load()
+				if err != nil {
+					return nil, "", err
+				}
+				a := st.ActiveIn(dockerContextFor(dockerContext, os.Getenv))
+				return nil, "", fmt.Errorf("--course %s disagrees with the active lab %s/%s", courseID, a.Course, a.Lab)
+			}
+			c, err = active, usable(active)
 		case name != "": // the lab says which course
-			if courseID != "" && !strings.Contains(name, "/") {
-				name = courseID + "/" + name
+			if name, err = qualify(courseID, name); err != nil {
+				return nil, "", err
 			}
 			var l *labspec.Lab
 			if c, l, err = resolveLab(cat, name); err == nil {
@@ -117,8 +132,8 @@ func newCourse(o Options, st streams, tty bool) *cobra.Command {
 }
 
 // backendFunc builds the backend of the course with courseID ("" = the current one), or, when lab is given, of that
-// lab's course; it returns the lab's plain id.
-type backendFunc func(courseID, lab string) (courseBackend, string, error)
+// lab's course; it returns the lab's plain id. With onActive the course of the active lab, if any, is the one.
+type backendFunc func(courseID, lab string, onActive bool) (courseBackend, string, error)
 
 // newCourseWith builds the command tree on backend; manage are the commands on the installed courses.
 func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, flags func(*cobra.Command)) *cobra.Command {
@@ -132,15 +147,18 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 		defer stop()
 		return f(ctx)
 	}
-	// run builds the backend of the selected course and runs f.
-	run := func(f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
+	// runOn builds the backend of the selected course (onActive: of the active lab's) and runs f.
+	runOn := func(onActive bool, f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
 		return func(_ *cobra.Command, args []string) error {
-			b, _, err := backend(courseID, "")
+			b, _, err := backend(courseID, "", onActive)
 			if err != nil {
 				return err
 			}
 			return signals(func(ctx context.Context) error { return f(ctx, b, args) })
 		}
+	}
+	run := func(f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
+		return runOn(false, f)
 	}
 	// progressMap is the curriculum map of the backend's course.
 	progressMap := func(b courseBackend) (course.Map, *course.Progress, error) {
@@ -185,7 +203,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 			if len(args) == 1 {
 				name = args[0]
 			}
-			b, id, err := backend(courseID, name)
+			b, id, err := backend(courseID, name, false)
 			if err != nil {
 				return err
 			}
@@ -210,7 +228,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 	resume.Flags().BoolVar(&noTelemetry, "no-telemetry", false, "do not add the VictoriaMetrics and Grafana nodes")
 
 	redo := &cobra.Command{Use: "redo <task>", Short: "Reset the active lab and redo a task from a clean state", Args: cobra.ExactArgs(1),
-		RunE: run(func(ctx context.Context, b courseBackend, args []string) error { return b.RedoTask(ctx, args[0]) })}
+		RunE: runOn(true, func(ctx context.Context, b courseBackend, args []string) error { return b.RedoTask(ctx, args[0]) })}
 
 	export := &cobra.Command{Use: "export", Short: "Export a progress summary (markdown or JSON)", Args: cobra.NoArgs,
 		RunE: run(func(_ context.Context, b courseBackend, _ []string) error {
@@ -239,22 +257,34 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 	export.Flags().StringVarP(&outFile, "output", "o", "", "write to this file instead of stdout")
 
 	forget := &cobra.Command{Use: "forget [lab]", Short: "Delete recorded progress for a lab (or for all labs)", Args: cobra.MaximumNArgs(1),
-		RunE: run(func(ctx context.Context, b courseBackend, args []string) error {
-			id, what := "", "ALL recorded course progress"
+		RunE: func(_ *cobra.Command, args []string) error {
+			id, what, qualified := "", "ALL recorded course progress", ""
 			if len(args) == 1 {
 				id = args[0]
 				what = "the recorded progress of " + id
+				if strings.Contains(id, "/") {
+					qualified = id // names its course, like resume
+				}
+			}
+			b, labID, err := backend(courseID, qualified, false)
+			if err != nil {
+				return err
+			}
+			if qualified != "" {
+				id = labID
 			}
 			if !yes && !b.Confirm("Delete "+what+"? This cannot be undone. [y/N] ") {
 				_, err := fmt.Fprintln(out, "Nothing deleted.")
 				return err
 			}
-			if err := b.ForgetProgress(ctx, id); err != nil {
+			return signals(func(ctx context.Context) error {
+				if err := b.ForgetProgress(ctx, id); err != nil {
+					return err
+				}
+				_, err := fmt.Fprintf(out, "Deleted %s.\n", what)
 				return err
-			}
-			_, err := fmt.Fprintf(out, "Deleted %s.\n", what)
-			return err
-		})}
+			})
+		}}
 	forget.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
 
 	for _, c := range []*cobra.Command{root, resume, redo, export, forget} {

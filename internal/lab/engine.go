@@ -503,6 +503,9 @@ func (e *Engine) active() (State, *Active, *labspec.Lab, error) {
 	if err := ValidName(a.Name); err != nil {
 		return st, nil, nil, fmt.Errorf("state file %s is damaged: %w", e.Store.Path, err)
 	}
+	if a.Course == "" && (e.Course != "" || len(e.Labs) == 0) { // a state file from before courses
+		return st, a, nil, errors.New("no course recorded for the active lab; run mira lab stop --force")
+	}
 	if a.Course != e.Course {
 		return st, a, nil, fmt.Errorf("%w: %s/%s", ErrOtherCourse, a.Course, a.Lab)
 	}
@@ -910,7 +913,7 @@ func (e *Engine) Stop(ctx context.Context, force bool) error {
 		if !force {
 			return err
 		}
-		return e.forgetActive(a, err)
+		return e.forgetActive(ctx, a, err)
 	}
 	if err := e.destroy(ctx, l, a.Name, a.RunID); err != nil {
 		if !force {
@@ -933,20 +936,39 @@ func (e *Engine) Stop(ctx context.Context, force bool) error {
 	return nil
 }
 
-// forgetActive is `stop --force` on a damaged state: drop this context's record and its directory (when the name is safe).
-func (e *Engine) forgetActive(a *Active, cause error) error {
+// forgetActive is `stop --force` on a lab the engine cannot destroy (damaged state, missing or broken course): remove
+// its containers, then drop this context's record and its directory (when the name is safe).
+func (e *Engine) forgetActive(ctx context.Context, a *Active, cause error) error {
 	st, err := e.Store.Load()
 	if err != nil {
 		return err
 	}
 	e.printf("warning: %v; clearing this context's state anyway\n", cause)
 	if a != nil {
+		e.removeContainers(ctx, a.Name)
 		if dir, derr := e.safeDir(a.Name); derr == nil {
 			_ = emptyDir(dir)
 		}
 	}
 	delete(st.Active, key(e.Context))
 	return e.Store.Save(st)
+}
+
+// removeContainers force-removes what is left of the lab named name, also when ctx is cancelled. It only warns.
+func (e *Engine) removeContainers(ctx context.Context, name string) {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leakCheckLimit)
+	defer cancel()
+	cs, err := e.Clab.Containers(cctx, name)
+	if err == nil && len(cs) > 0 {
+		names := make([]string, len(cs))
+		for i, c := range cs {
+			names[i] = c.Name
+		}
+		err = e.Clab.Remove(cctx, names)
+	}
+	if err != nil {
+		e.printf("warning: could not remove the containers of %s: %v\n", name, err)
+	}
 }
 
 // Verify is the gate: deploy under a unique name, require at least one failing check before the solution and all

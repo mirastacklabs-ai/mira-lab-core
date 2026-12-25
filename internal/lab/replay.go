@@ -413,9 +413,11 @@ func (e *Engine) ForgetProgress(ctx context.Context, labID string) error {
 		return errors.New("course progress is disabled; nothing to forget")
 	}
 	if labID != "" {
-		if _, err := labspec.Find(e.Labs, labID); err != nil {
+		l, err := labspec.Find(e.Labs, labID)
+		if err != nil {
 			return err
 		}
+		labID = l.ID // progress is keyed by the id, not by the alias or spelling typed
 	}
 	unlock, err := e.lock(ctx)
 	if err != nil {

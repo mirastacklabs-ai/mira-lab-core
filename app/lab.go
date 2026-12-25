@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -128,7 +127,7 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 			return nil
 		}}
 	start.Flags().BoolVar(&noTelemetry, "no-telemetry", false, "do not add the VictoriaMetrics and Grafana nodes")
-	start.Flags().StringVar(&name, "name", "", "containerlab name (default mira-<lab-id>)")
+	start.Flags().StringVar(&name, "name", "", "containerlab name (default mira-<course>-<lab-id>)")
 
 	status := &cobra.Command{Use: "status", Short: "Show the active lab and its containers", Args: cobra.NoArgs,
 		RunE: run(func(ctx context.Context, e *lab.Engine) error {
@@ -210,9 +209,9 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 			return nil, nil, err
 		}
 		if !all {
-			name := args[0]
-			if verifyCourse != "" && !strings.Contains(name, "/") {
-				name = verifyCourse + "/" + name
+			name, err := qualify(verifyCourse, args[0])
+			if err != nil {
+				return nil, nil, err
 			}
 			c, l, err := resolveLab(cat, name)
 			if err != nil {

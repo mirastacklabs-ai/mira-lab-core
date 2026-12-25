@@ -131,6 +131,22 @@ func resolveLab(cat *catalog.Catalog, name string) (*catalog.Course, *labspec.La
 	return cat.Resolve(name)
 }
 
+// qualify is the lab name to resolve when --course is courseID ("" = not given): a bare name is taken from that
+// course; a qualified one must agree with it.
+func qualify(courseID, name string) (string, error) {
+	if courseID == "" {
+		return name, nil
+	}
+	id, _, qualified := strings.Cut(name, "/")
+	switch {
+	case !qualified:
+		return courseID + "/" + name, nil
+	case !strings.EqualFold(id, courseID):
+		return "", fmt.Errorf("--course %s disagrees with %s", courseID, name)
+	}
+	return name, nil
+}
+
 // dockerContextFor is the docker context commands use: the flag, else the environment's.
 func dockerContextFor(flag string, getenv func(string) string) string {
 	return runner.ResolveContext(flag, getenv, runtime.GOOS)
