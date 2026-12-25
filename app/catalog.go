@@ -205,7 +205,7 @@ func resetContextLookups() {
 }
 
 // noteContextFallback says, once, that core's own docker context is not there and which one is used instead. Only the
-// commands that are about the machine or about starting a lab print it.
+// commands that are about the machine or about deploying a lab print it.
 func noteContextFallback(w io.Writer) {
 	contextLookups.Lock()
 	defer contextLookups.Unlock()
