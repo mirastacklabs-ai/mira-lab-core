@@ -1,0 +1,6 @@
+id: v020
+title: V020 Test Course
+version: 0.1.0
+core: ">=0.2.0"
+requires: []
+x-notes: kept for compat

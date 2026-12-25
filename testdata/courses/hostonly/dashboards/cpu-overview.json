@@ -1,0 +1,15 @@
+{
+  "uid": "cpu-overview",
+  "title": "CPU overview",
+  "schemaVersion": 39,
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Load (1m)",
+      "datasource": {"type": "prometheus", "uid": "mira-vm"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 0},
+      "targets": [{"refId": "A", "expr": "mira_host_load1"}]
+    }
+  ]
+}

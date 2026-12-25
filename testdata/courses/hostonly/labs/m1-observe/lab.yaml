@@ -1,0 +1,21 @@
+id: m1-observe
+module: M1
+title: Observe
+summary: Look at the processes of one node.
+topology: m1-observe.clab.yml
+ready:
+  probes:
+    - {node: n1, cmd: "true"}
+tasks:
+  - id: t1
+    title: Save the process list
+checks:
+  - id: saved
+    task: t1
+    desc: /root/results/ps.txt exists on n1
+    node: n1
+    cmd: "test -s /root/results/ps.txt"
+    expect: {exit: 0}
+    hints: ["write the output of ps to /root/results/ps.txt on n1"]
+solution:
+  - {task: t1, node: n1, cmd: "mkdir -p /root/results && ps > /root/results/ps.txt"}

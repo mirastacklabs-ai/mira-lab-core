@@ -3,7 +3,12 @@
 package labspec
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -14,7 +19,7 @@ const courses = "../testdata/courses/"
 func TestLoadCourseManifest(t *testing.T) {
 	m, err := LoadCourseManifest(os.DirFS(courses + "alpha"))
 	if err != nil {
-		t.Fatal(err) // C2 keys (vm, show_allowlist) must be ignored
+		t.Fatal(err)
 	}
 	if m.ID != "alpha" || m.Title != "Alpha Test Course" || m.Version != "0.1.0" || m.Core != ">=0.1.0" || len(m.Requires) != 0 {
 		t.Errorf("manifest = %+v", m)
@@ -109,5 +114,142 @@ func TestValidCourseID(t *testing.T) {
 		if err := ValidCourseID(id); (err == nil) != ok {
 			t.Errorf("ValidCourseID(%q) = %v, want ok=%v", id, err, ok)
 		}
+	}
+}
+
+func TestLoadCourseManifestHostOnly(t *testing.T) {
+	m, err := LoadCourseManifest(os.DirFS(courses + "hostonly"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Teacher != "teacher/instructions.md" || len(m.ShowAllowlist) != 7 {
+		t.Errorf("teacher %q, allowlist %q", m.Teacher, m.ShowAllowlist)
+	}
+	if m.VM == nil || m.VM.Profile != "default" || m.VM.MemoryGiB != 4 || m.VM.SwapGiB != 1 ||
+		!slices.Equal(m.VM.Modules, []string{"br_netfilter"}) {
+		t.Errorf("vm = %+v", m.VM)
+	}
+	if m.Telemetry == nil || !slices.Equal(m.Exporters(), []string{"host"}) || m.Telemetry.Dashboards != "dashboards" {
+		t.Errorf("telemetry = %+v", m.Telemetry)
+	}
+	if ls := loadCourse(t, "hostonly"); len(ls) != 1 || !ls[0].TelemetryEnabled() {
+		t.Errorf("labs = %+v", ls)
+	}
+}
+
+func TestV020CourseUnchanged(t *testing.T) {
+	for _, id := range []string{"v020", "alpha"} {
+		m, err := LoadCourseManifest(os.DirFS(courses + id))
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if id == "v020" && (m.Teacher != "" || m.ShowAllowlist != nil || m.VM != nil || m.Telemetry != nil || m.Exporters() != nil) {
+			t.Errorf("manifest = %+v", m)
+		}
+		off, zero := false, 0
+		want := Manifest{
+			ID: "m1-hello", Course: id, Module: "M1", Title: "Hello", Summary: "Create a file on one node.",
+			Topology: "m1-hello.clab.yml", Telemetry: &off,
+			Ready: Ready{Timeout: Duration(defaultReadyTimeout), Probes: []Probe{{Node: "n1", Cmd: "true"}}},
+			Tasks: []Task{{ID: "t1", Title: "Create the file"}},
+			Checks: []Check{{ID: "hello", Task: "t1", Desc: "/tmp/hello exists on n1", Node: "n1", Cmd: "test -f /tmp/hello",
+				Timeout: Duration(defaultCheckTimeout), Expect: Expect{Exit: &zero}, Hints: []string{"create /tmp/hello on n1"}}},
+			Solution: []Step{{Task: "t1", Node: "n1", Cmd: "touch /tmp/hello"}},
+		}
+		ls := loadCourse(t, id)
+		if len(ls) != 1 || !reflect.DeepEqual(ls[0].Manifest, want) || ls[0].TelemetryEnabled() {
+			t.Errorf("%s: labs = %+v", id, ls)
+		}
+	}
+}
+
+const minimal = "id: compute\ntitle: Compute\nversion: 1.0.0\n"
+
+// wantField loads fsys and expects a *FieldError that names want.
+func wantField(t *testing.T, fsys fstest.MapFS, want string) {
+	t.Helper()
+	_, err := LoadCourseManifest(fsys)
+	var fe *FieldError
+	if !errors.As(err, &fe) || !strings.HasPrefix(err.Error(), "course.yaml: ") || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want a field error naming %q", err, want)
+	}
+}
+
+func manifestFS(extra string, files map[string]string) fstest.MapFS {
+	fsys := fstest.MapFS{CourseFile: {Data: []byte(minimal + extra)}}
+	for name, data := range files {
+		fsys[name] = &fstest.MapFile{Data: []byte(data)}
+	}
+	return fsys
+}
+
+func TestCourseManifestRejectsPaths(t *testing.T) {
+	const dash = "telemetry: {exporters: [host], dashboards: d}\n"
+	for _, tc := range []struct {
+		name, yaml, want string
+		files            map[string]string
+	}{
+		{"teacher outside", "teacher: ../x\n", "teacher", nil},
+		{"teacher absolute", "teacher: /etc/passwd\n", "teacher", nil},
+		{"teacher missing", "teacher: teacher/missing.md\n", "teacher", nil},
+		{"teacher directory", "teacher: teacher\n", "teacher", map[string]string{"teacher/a.md": "a"}},
+		{"teacher too big", "teacher: t.md\n", "teacher", map[string]string{"t.md": strings.Repeat("x", 65<<10)}},
+		{"teacher not UTF-8", "teacher: t.md\n", "teacher", map[string]string{"t.md": "\xff"}},
+		{"dashboards outside", "telemetry: {exporters: [host], dashboards: ../d}\n", "telemetry.dashboards", nil},
+		{"dashboards missing", dash, "telemetry.dashboards", nil},
+		{"dashboards file", dash, "telemetry.dashboards", map[string]string{"d": "{}"}},
+		{"bad json", dash, "telemetry.dashboards", map[string]string{"d/bad.json": "{"}},
+		{"big json", dash, "telemetry.dashboards", map[string]string{"d/big.json": `"` + strings.Repeat("x", 1<<20) + `"`}},
+		{"same name twice", dash, "telemetry.dashboards", map[string]string{"d/a.json": "{}", "d/sub/a.json": "{}"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { wantField(t, manifestFS(tc.yaml, tc.files), tc.want) })
+	}
+	many := map[string]string{}
+	for i := range 65 {
+		many[fmt.Sprintf("d/%d.json", i)] = "{}"
+	}
+	wantField(t, manifestFS(dash, many), "telemetry.dashboards")
+	for name, link := range map[string]string{"teacher": "teacher: t.md\n", "telemetry.dashboards": dash} {
+		fsys := manifestFS(link, map[string]string{"real.md": "x", "real/a.json": "{}"})
+		fsys["t.md"] = &fstest.MapFile{Data: []byte("real.md"), Mode: fs.ModeSymlink}
+		fsys["d"] = &fstest.MapFile{Data: []byte("real"), Mode: fs.ModeSymlink}
+		wantField(t, fsys, name+": ")
+	}
+}
+
+func TestCourseManifestRejectsAllowlist(t *testing.T) {
+	wantField(t, manifestFS(`show_allowlist: ["sh -c id"]`, nil), "show_allowlist[0]")
+}
+
+func TestCourseManifestRejectsVMAndTelemetry(t *testing.T) {
+	for yaml, want := range map[string]string{
+		"vm: {profile: big}":                   "vm.profile",
+		"vm: {memory_gib: 1}":                  "vm.memory_gib",
+		"vm: {memory_gib: 65}":                 "vm.memory_gib",
+		"vm: {swap_gib: 17}":                   "vm.swap_gib",
+		"vm: {swap_gib: -1}":                   "vm.swap_gib",
+		`vm: {modules: ["Bad-Mod"]}`:           "vm.modules",
+		"vm: big":                              "cannot unmarshal",
+		"telemetry: {exporters: []}":           "telemetry.exporters",
+		"telemetry: {}":                        "telemetry.exporters",
+		"telemetry: {exporters: [host, host]}": "telemetry.exporters",
+		"telemetry: {exporters: [prom]}":       "telemetry.exporters",
+	} {
+		wantField(t, manifestFS(yaml+"\n", nil), want)
+	}
+}
+
+func TestCoreCheckedBeforeFields(t *testing.T) {
+	for _, extra := range []string{"telemetry: {exporters: [future]}\n", "telemetry: {exporters: future}\n"} {
+		m, err := LoadCourseManifest(manifestFS("core: \">=99.0.0\"\n"+extra, nil))
+		var fe *FieldError
+		if !errors.As(err, &fe) || m == nil || m.ID != "compute" || m.Core != ">=99.0.0" {
+			t.Errorf("%q: manifest = %+v, %v", extra, m, err)
+		}
+	}
+	m, err := LoadCourseManifest(manifestFS("core: \"~1\"\nshow_allowlist: [sh]\n", nil))
+	var fe *FieldError
+	if m != nil || err == nil || errors.As(err, &fe) {
+		t.Errorf("a C1 problem must stay a plain error: %+v, %v", m, err)
 	}
 }
