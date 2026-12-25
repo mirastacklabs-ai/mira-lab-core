@@ -1,0 +1,4 @@
+ID              MODULE  TITLE  SUMMARY
+alpha/m1-hello  M1      Hello  Create a file on one node.
+beta/m1-hello   M1      Hello  Create a file on one node.
+beta/m2-world   M2      World  Create a file on one node.

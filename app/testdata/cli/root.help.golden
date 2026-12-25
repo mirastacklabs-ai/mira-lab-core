@@ -1,0 +1,18 @@
+Run Mira course labs and track your progress
+
+Usage:
+  mira [command]
+
+Available Commands:
+  completion  Generate the autocompletion script for the specified shell
+  course      Show your progress through a course
+  doctor      Check whether this machine can run the labs
+  help        Help about any command
+  lab         Start, check and stop course labs
+  mcp         Serve the lab tutor over MCP (stdio) for an AI harness
+  version     Print the mira version
+
+Flags:
+  -h, --help   help for mira
+
+Use "mira [command] --help" for more information about a command.

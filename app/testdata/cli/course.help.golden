@@ -1,0 +1,24 @@
+Show your progress through a course
+
+Usage:
+  mira course [flags]
+  mira course [command]
+
+Available Commands:
+  add         Install or upgrade a course
+  export      Export a progress summary (markdown or JSON)
+  forget      Delete recorded progress for a lab (or for all labs)
+  list        List the installed courses
+  redo        Reset the active lab and redo a task from a clean state
+  remove      Uninstall a course (keeps your progress)
+  resume      Start a lab and replay earlier tasks so you land on the current one
+  use         Select the current course
+
+Flags:
+      --context string   docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)
+      --course string    course to act on (default: the current one)
+  -h, --help             help for course
+      --json             emit JSON
+      --no-color         disable colored output
+
+Use "mira course [command] --help" for more information about a command.
