@@ -12,7 +12,8 @@ name: release
 # Recovery: the release stays a draft until `publish` passes. If the `release` job fails, delete the draft on GitHub,
 # keep the tag, and re-run the workflow. If `image`, `publish` or `latest` fails, keep the release or draft and use
 # "Re-run failed jobs". A new ghcr package starts private, so the first release stays a draft until you make it public
-# (Package settings → Change visibility) and re-run the failed jobs.
+# (Package settings → Change visibility) and re-run the failed jobs. If `latest` finds no image for the highest
+# published release, re-run that tag's `image` job or set the release back to draft, then re-run `latest`.
 # Dry run locally: `make release-snapshot`. Uses only the default GITHUB_TOKEN; no secrets needed.
 # Go: setup-go installs exactly the `toolchain` of go.mod and GOTOOLCHAIN=local keeps goreleaser on it; the snapshot
 # target pins the same version (GO_VERSION in the Makefile), so snapshot and release build alike.
@@ -34,6 +35,12 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Every later job needs `test`, so an odd tag (v1.2, vnext, v1.0.0-foo) creates nothing.
+      - name: The tag must be vX.Y.Z or vX.Y.Z-(rc|alpha|beta).N
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(rc|alpha|beta)\.[0-9]+)?$ ]] \
+            || { echo "::error::$GITHUB_REF_NAME is not a release tag"; exit 1; }
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -213,11 +220,12 @@ jobs:
       packages: write # move :latest
     env:
       IMAGE: ghcr.io/mirastacklabs-ai/mira-host-exporter
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GH_REPO: ${{ github.repository }}
     steps:
       - name: Find the highest published stable release
         id: top
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           # stdin: tag names. Prints the highest strict vX.Y.Z one, or nothing.
@@ -247,9 +255,12 @@ jobs:
         if: steps.top.outputs.tag != ''
         env:
           TOP: ${{ steps.top.outputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          digest=$(docker buildx imagetools inspect "$IMAGE:${TOP#v}" --format '{{.Manifest.Digest}}')
+          digest=$(docker buildx imagetools inspect "$IMAGE:${TOP#v}" --format '{{.Manifest.Digest}}') \
+            || { echo "::error::no image $IMAGE:${TOP#v} for published release $TOP: re-run its image job or draft the release"; exit 1; }
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $IMAGE:${TOP#v}: $digest"; exit 1; }
           cosign verify \
             --certificate-identity "https://github.com/mirastacklabs-ai/mira-lab-core/.github/workflows/release.yml@refs/tags/$TOP" \
