@@ -4,6 +4,7 @@ Engine for new Mira courses (compute first): the `mira` CLI, lab engine, panel, 
 Copied from clab-mira-rdma@5a4552a, which keeps its own engine. Never change that repo from here.
 
 - Design and milestones: [concept.md](concept.md). Plans: [docs/plans/](docs/plans/). Read before design work.
+- **Resume from [docs/handoff.md](docs/handoff.md)**: status, next steps, rulings and deferred minors.
 - Overview, course wiring and the RDMA-defaults ledger: [README.md](README.md).
 
 ## Golden rule: the main session orchestrates
