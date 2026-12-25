@@ -6,6 +6,7 @@ Usage:
 
 Available Commands:
   add         Install or upgrade a course
+  check       Validate a course without installing it
   export      Export a progress summary (markdown or JSON)
   forget      Delete recorded progress for a lab (or for all labs)
   list        List the installed courses

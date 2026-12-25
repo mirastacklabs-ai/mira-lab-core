@@ -374,7 +374,7 @@ func downloadClient(d time.Duration) *http.Client {
 	return &http.Client{Transport: t}
 }
 
-// newCourseManage builds the commands on the installed courses: list, add, use and remove.
+// newCourseManage builds the commands on courses: list, add, use, remove and check.
 func newCourseManage(o Options, st streams) []*cobra.Command {
 	out := st.out
 	installer := func(layout catalog.Layout) catalog.Installer {
@@ -491,7 +491,38 @@ func newCourseManage(o Options, st streams) []*cobra.Command {
 	remove.Flags().BoolVar(&purge, "purge", false, "also delete the recorded progress")
 	remove.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
 
-	return []*cobra.Command{list, add, use, remove}
+	check := &cobra.Command{Use: "check <dir|file.tar.gz|https-url|name>", Short: "Validate a course without installing it", Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			src, err := catalog.ParseSource(args[0], os.Stat)
+			if err != nil {
+				return err
+			}
+			return signals(func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, downloadDeadline)
+				defer cancel()
+				c, err := installer(catalog.Layout{}).Check(ctx, src)
+				if err != nil {
+					return err
+				}
+				return writeChecked(out, c)
+			})
+		}}
+
+	return []*cobra.Command{list, add, use, remove, check}
+}
+
+// writeChecked prints what `course check` found in a valid course.
+func writeChecked(out io.Writer, c *catalog.Course) error {
+	labs, teacher := "labs", "no"
+	if len(c.Labs) == 1 {
+		labs = "lab"
+	}
+	if c.Teacher != "" {
+		teacher = "yes"
+	}
+	_, err := fmt.Fprintf(out, "OK %s %s: %d %s, teacher %s, allowlist %d, exporters %s, dashboards %d\n", c.ID, c.Version,
+		len(c.Labs), labs, teacher, len(c.Allowlist), cmp.Or(strings.Join(c.Exporters, ","), "legacy"), c.NumDashboards)
+	return err
 }
 
 // courseRow is one course of `mira course list`.

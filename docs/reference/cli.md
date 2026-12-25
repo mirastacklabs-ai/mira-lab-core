@@ -42,6 +42,21 @@ Inherited flags:
 | `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
 | `--no-color` | disable colored output |
 
+#### `mira course check`
+
+Validate a course without installing it
+
+```text
+mira course check <dir|file.tar.gz|https-url|name>
+```
+
+Inherited flags:
+
+| Flag | Meaning |
+|---|---|
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--no-color` | disable colored output |
+
 #### `mira course export`
 
 Export a progress summary (markdown or JSON)

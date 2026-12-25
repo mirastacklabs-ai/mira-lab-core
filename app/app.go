@@ -31,6 +31,8 @@ type Course struct {
 	Dashboards fs.FS  // Grafana dashboard JSON files at the FS root; nil = none
 	// Images is env name -> image ref for containerlab; "{version}" = this build's semver tag, else "edge".
 	Images map[string]string
+	// Content is the optional course root (course.yaml, teacher/, dashboards/); nil = none.
+	Content fs.FS
 }
 
 // Build is the course binary's ldflags metadata. Empty fields print as "dev", "none", "unknown".

@@ -702,3 +702,42 @@ func TestDownloadClientBoundsHeadersNotBody(t *testing.T) {
 		t.Errorf("stalled headers: %v", err)
 	}
 }
+
+func TestCourseCheckCommand(t *testing.T) {
+	t.Setenv("MIRA_LAB_HOME", "")
+	t.Setenv("HOME", t.TempDir())
+	code, out, errs := runApp(Options{}, "course", "check", "../testdata/courses/hostonly")
+	if want := "OK hostonly 0.1.0: 1 lab, teacher yes, allowlist 7, exporters host, dashboards 1\n"; code != 0 || out != want {
+		t.Errorf("code=%d out=%q err=%q", code, out, errs)
+	}
+	code, out, _ = runApp(Options{}, "course", "check", "../testdata/courses/v020")
+	if want := "OK v020 0.1.0: 1 lab, teacher no, allowlist 0, exporters legacy, dashboards 0\n"; code != 0 || out != want {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+	if code, out, errs := runApp(Options{}, "course", "check", "../testdata/courses/badmatch"); code != 2 || out != "" ||
+		!strings.Contains(errs, "does not match") {
+		t.Errorf("code=%d out=%q err=%q", code, out, errs)
+	}
+}
+
+func TestRunEmbeddedContent(t *testing.T) {
+	t.Setenv("MIRA_LAB_HOME", t.TempDir())
+	o := testOptions()
+	o.Course.Content = fstest.MapFS{
+		"course.yaml": {Data: []byte("id: fix\ntitle: Fix\nversion: 1.0.0\nteacher: t.md\n")},
+		"t.md":        {Data: []byte("Teach.")},
+	}
+	o.Course.Dashboards = fstest.MapFS{"x.json": {Data: []byte("{}")}}
+	cat, err := openCatalog(o, os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := cat.Courses[0]; c.Teacher != "Teach." || c.Dashboards == nil {
+		t.Errorf("course = %+v", c)
+	}
+	o.Course.Content = fstest.MapFS{"course.yaml": {Data: []byte("id: other\ntitle: O\nversion: 1.0.0\n")}}
+	code, _, errs := runApp(o, "course", "list")
+	if code != 2 || !strings.Contains(errs, `app.Course.Content: id "other" does not match "fix"`) {
+		t.Errorf("code=%d stderr=%q", code, errs)
+	}
+}

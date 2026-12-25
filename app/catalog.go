@@ -57,14 +57,14 @@ func openCatalog(o Options, getenv func(string) string) (*catalog.Catalog, error
 	}
 	var emb *catalog.Embedded
 	if o.Course.Labs != nil {
-		emb = &catalog.Embedded{ID: o.Course.ID, Title: o.Course.Title, Labs: o.Course.Labs}
+		emb = &catalog.Embedded{ID: o.Course.ID, Title: o.Course.Title, Labs: o.Course.Labs, Content: o.Course.Content}
 	}
 	cat, err := catalog.Open(layout, emb)
 	if err != nil {
 		return nil, err
 	}
-	if emb != nil {
-		cat.Courses[0].Dashboards = o.Course.Dashboards // the embedded course is listed first
+	if emb != nil && cat.Courses[0].Dashboards == nil { // the embedded course is listed first
+		cat.Courses[0].Dashboards = o.Course.Dashboards
 	}
 	return cat, nil
 }

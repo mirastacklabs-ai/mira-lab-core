@@ -296,15 +296,31 @@ func TestAddURL(t *testing.T) {
 	defer srv.Close()
 	i := installer(t)
 	i.Get = HTTPSGet(srv.Client())
-	u := strings.Replace(srv.URL, "https://", "https://user:secret@", 1) + "/c.tar.gz"
+	var warn bytes.Buffer
+	i.Warn = &warn
+	u := strings.Replace(srv.URL, "https://", "https://user:secret@", 1) + "/c.tar.gz?token=s3cret#frag"
 	r := add(t, i, Source{Kind: URL, Ref: u})
+	if strings.Contains(fmt.Sprintf("%s %s", r.Course.Source, warn.String()), "s3cret") {
+		t.Errorf("leaks the token: %s %s", r.Course.Source, warn.String())
+	}
 	if r.Course.ID != "beta" || r.Course.Source != srv.URL+"/c.tar.gz" {
 		t.Errorf("course = %s from %s", r.Course.ID, r.Course.Source)
 	}
 	noLeftovers(t, i.Layout)
 	if got := read(t, filepath.Join(i.Layout.Content("beta"), "source.json")); strings.ContainsAny(got, "?#@") ||
-		strings.Contains(got, "secret") {
+		strings.Contains(got, "secret") || strings.Contains(got, "s3cret") {
 		t.Errorf("source.json leaks a credential: %s", got)
+	}
+	for _, get := range []func(context.Context, string) (io.ReadCloser, error){
+		HTTPSGet(srv.Client()), HTTPSGet(nil), // the second does not trust the server: a transport error
+	} {
+		notFound := httptest.NewTLSServer(http.NotFoundHandler())
+		i.Get = get
+		_, err := i.Add(context.Background(), Source{Kind: URL, Ref: notFound.URL + "/c.tar.gz?token=s3cret#frag"})
+		if err == nil || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("err = %v", err)
+		}
+		notFound.Close()
 	}
 }
 
@@ -739,5 +755,101 @@ func TestRemoveEmbeddedRefused(t *testing.T) {
 	}
 	if read(t, i.Layout.Progress("fix")) != "p" {
 		t.Error("progress touched")
+	}
+}
+
+func TestAddBodyDeadline(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}))
+	defer srv.Close()
+	i := installer(t)
+	i.Get, i.BodyTimeout = HTTPSGet(srv.Client()), 50*time.Millisecond
+	_, err := i.Add(context.Background(), Source{Kind: URL, Ref: srv.URL})
+	if err == nil || !strings.Contains(err.Error(), "deadline") {
+		t.Errorf("err = %v", err)
+	}
+	noLeftovers(t, i.Layout)
+}
+
+func TestAddTarIgnoresColonOutsideAllowlist(t *testing.T) {
+	for _, top := range []string{"", "top/"} {
+		i := installer(t)
+		add(t, i, tarFile(t, append(pack(t, "beta", top), entry{name: top + "docs/a:b", body: "x"})))
+		if exists(t, filepath.Join(i.Layout.Content("beta"), "docs")) {
+			t.Error("copied docs")
+		}
+		if _, err := i.Add(context.Background(), tarFile(t, append(pack(t, "beta", top), entry{name: top + "labs/a:b", body: "x"}))); err == nil ||
+			!strings.Contains(err.Error(), "unsafe path") {
+			t.Errorf("%q: err = %v", top, err)
+		}
+		noLeftovers(t, i.Layout)
+	}
+}
+
+func TestAddRejectsIncompatibleCoreFirst(t *testing.T) {
+	i := installer(t)
+	src := dirSource(t, "incompat")
+	write(t, filepath.Join(src.Ref, "course.yaml"),
+		"id: incompat\ntitle: I\nversion: 1.0.0\ncore: \">=99.0.0\"\ntelemetry: {exporters: [future]}\n")
+	_, err := i.Add(context.Background(), src)
+	if err == nil || !strings.HasPrefix(err.Error(), "incompat needs mira-lab-core >=99.0.0") {
+		t.Errorf("err = %v", err)
+	}
+	// A compatible core reports the field.
+	i.CoreVersion = "99.0.0"
+	if _, err := i.Add(context.Background(), src); err == nil || !strings.Contains(err.Error(), "telemetry.exporters") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestCheckInstallsNothing(t *testing.T) {
+	for name, src := range map[string]Source{"dir": dirSource(t, "hostonly"), "tarball": tarFile(t, pack(t, "hostonly", ""))} {
+		t.Run(name, func(t *testing.T) {
+			i := installer(t)
+			i.Layout = Layout{} // check needs no home
+			t.Chdir(t.TempDir())
+			co, err := i.Check(context.Background(), src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if co.ID != "hostonly" || co.Version != "0.1.0" || len(co.Labs) != 1 || co.NumDashboards != 1 || co.Teacher == "" {
+				t.Errorf("course = %+v", co)
+			}
+			if es, err := os.ReadDir("."); err != nil || len(es) != 0 {
+				t.Errorf("wrote %v, %v", es, err)
+			}
+		})
+	}
+	i := installer(t)
+	if _, err := i.Check(context.Background(), dirSource(t, "badmatch")); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Errorf("err = %v", err)
+	}
+	if exists(t, i.Layout.Root) {
+		t.Error("home written")
+	}
+}
+
+func TestRestoreKeepsPreviousOutOfSweep(t *testing.T) {
+	i := installer(t)
+	dir := i.Layout.CourseDir("beta")
+	content, old := i.Layout.Content("beta"), filepath.Join(i.Layout.courses(), ".old-1", "old")
+	write(t, filepath.Join(old, "course.yaml"), "previous")
+	write(t, filepath.Join(content, "in-the-way"), "x") // the move back fails
+	err := i.restore(old, content, errors.New("swap failed"))
+	if err == nil || !strings.Contains(err.Error(), "swap failed") || strings.Contains(err.Error(), ".old-") {
+		t.Fatalf("err = %v", err)
+	}
+	if err := sweep(i.Layout.courses()); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := filepath.Glob(filepath.Join(dir, "content.previous-*", "content", "course.yaml"))
+	if len(kept) != 1 || !strings.Contains(err.Error(), filepath.Dir(kept[0])) {
+		t.Errorf("kept = %v, err = %v", kept, err)
 	}
 }

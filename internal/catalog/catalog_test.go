@@ -4,11 +4,13 @@ package catalog
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 const fixtures = "../../testdata/courses/"
@@ -265,6 +267,65 @@ func TestOpenRefusesLongEmbeddedContainerName(t *testing.T) {
 	write(t, filepath.Join(dir, lab, "lab.yaml"), strings.Replace(string(data), "id: m1-hello", "id: "+lab, 1))
 	_, err = Open(Layout{Root: t.TempDir()}, &Embedded{ID: id, Labs: os.DirFS(dir)})
 	if err == nil || !strings.Contains(err.Error(), "embedded labs are invalid") || !strings.Contains(err.Error(), "invalid lab name") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestOpenResolvesCourseFiles(t *testing.T) {
+	l := home(t, "hostonly")
+	co := open(t, l, nil).Courses[0]
+	if co.Err != nil {
+		t.Fatal(co.Err)
+	}
+	if !strings.HasPrefix(co.Teacher, "# Scheduler notes\n") {
+		t.Errorf("teacher = %q", co.Teacher)
+	}
+	if got := co.Allowlist.Strings(); len(got) != 7 {
+		t.Errorf("allowlist = %q", got)
+	}
+	if !slices.Equal(co.Exporters, []string{"host"}) || co.VM == nil || co.VM.Profile != "default" || co.NumDashboards != 1 {
+		t.Errorf("exporters %q, vm %+v, dashboards %d", co.Exporters, co.VM, co.NumDashboards)
+	}
+	if _, err := fs.ReadFile(co.Dashboards, "cpu-overview.json"); err != nil {
+		t.Error(err)
+	}
+
+	teacher := filepath.Join(l.Content("hostonly"), "teacher", "instructions.md")
+	if err := errors.Join(os.Remove(teacher), os.Symlink("/etc/passwd", teacher)); err != nil {
+		t.Fatal(err)
+	}
+	co = open(t, l, nil).Courses[0]
+	if co.Err == nil || !strings.Contains(co.Err.Error(), "symlink") || co.Teacher != "" || co.Manifest == nil {
+		t.Errorf("course = %+v, err = %v", co, co.Err)
+	}
+}
+
+func TestOpenV020Course(t *testing.T) {
+	co := open(t, home(t, "v020"), nil).Courses[0]
+	if co.Err != nil || len(co.Labs) != 1 {
+		t.Fatalf("err = %v, labs = %d", co.Err, len(co.Labs))
+	}
+	if co.Teacher != "" || co.Allowlist != nil || co.Exporters != nil || co.Dashboards != nil || co.VM != nil {
+		t.Errorf("course = %+v", co)
+	}
+}
+
+func TestOpenEmbeddedContent(t *testing.T) {
+	emb := embeddedFix(t)
+	emb.Content = fstest.MapFS{
+		"course.yaml": {Data: []byte("id: fix\ntitle: F\nversion: 1.0.0\nteacher: t.md\ntelemetry: {exporters: [host], dashboards: d}\n")},
+		"t.md":        {Data: []byte("Teach.")},
+		"d/a.json":    {Data: []byte("{}")},
+	}
+	co := open(t, Layout{Root: t.TempDir()}, emb).Courses[0]
+	if co.Teacher != "Teach." || !slices.Equal(co.Exporters, []string{"host"}) || co.Manifest != nil || co.Title != "Fix" {
+		t.Errorf("course = %+v", co)
+	}
+	if _, err := fs.ReadFile(co.Dashboards, "a.json"); err != nil {
+		t.Error(err)
+	}
+	emb.Content = fstest.MapFS{"course.yaml": {Data: []byte("id: other\ntitle: O\nversion: 1.0.0\n")}}
+	if _, err := Open(Layout{Root: t.TempDir()}, emb); err == nil || err.Error() != `app.Course.Content: id "other" does not match "fix"` {
 		t.Errorf("err = %v", err)
 	}
 }

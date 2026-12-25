@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/allowlist"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
 	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
@@ -20,6 +21,7 @@ import (
 type Embedded struct {
 	ID, Title string
 	Labs      fs.FS
+	Content   fs.FS // optional course root (course.yaml, teacher/, dashboards/); nil = labs only
 }
 
 // Course is one usable or broken course.
@@ -28,9 +30,16 @@ type Course struct {
 	Embedded           bool
 	Manifest           *labspec.CourseManifest // nil for an embedded course
 	Labs               []*labspec.Lab
-	Dashboards         fs.FS  // embedded: app.Course.Dashboards; installed: nil until C2
+	Dashboards         fs.FS  // the course's telemetry.dashboards; else, when embedded, app.Course.Dashboards
 	Source             string // where an installed course came from (content/source.json)
 	Err                error  // broken install: listed, never resolved
+
+	// From course.yaml; the zero values are the behaviour of v0.2.0.
+	Teacher       string         // the teacher text
+	Allowlist     allowlist.List // course `show` patterns (the built-ins are added by the tutor)
+	Exporters     []string       // nil = legacy telemetry
+	VM            *labspec.VMNeeds
+	NumDashboards int // dashboards in telemetry.dashboards
 }
 
 // Catalog is the courses of one home: the embedded one first, then the installed ones by id.
@@ -53,11 +62,16 @@ func Open(l Layout, emb *Embedded) (*Catalog, error) {
 		if err != nil {
 			return nil, fmt.Errorf("embedded labs are invalid: %w", err)
 		}
-		title := emb.Title
-		if title == "" {
-			title = emb.ID
+		co := &Course{ID: emb.ID, Title: emb.Title, Embedded: true, Labs: labs}
+		if emb.Content != nil {
+			if err := loadEmbeddedContent(co, emb.Content); err != nil {
+				return nil, fmt.Errorf("app.Course.Content: %w", err)
+			}
 		}
-		c.Courses = append(c.Courses, &Course{ID: emb.ID, Title: title, Embedded: true, Labs: labs})
+		if co.Title == "" {
+			co.Title = emb.ID
+		}
+		c.Courses = append(c.Courses, co)
 	}
 	entries, err := os.ReadDir(l.courses()) // sorted by name
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -77,22 +91,74 @@ func Open(l Layout, emb *Embedded) (*Catalog, error) {
 	return c, nil
 }
 
+// loadEmbeddedContent fills the embedded course co from the course.yaml of its content.
+func loadEmbeddedContent(co *Course, content fs.FS) error {
+	m, err := labspec.LoadCourseManifest(content)
+	if err != nil {
+		return err
+	}
+	if m.ID != co.ID {
+		return fmt.Errorf("id %q does not match %q", m.ID, co.ID)
+	}
+	if co.Title == "" {
+		co.Title = m.Title
+	}
+	return co.readFiles(m, content, func(dir string) (fs.FS, error) { return fs.Sub(content, dir) })
+}
+
 // loadInstalled reads courses/<id>/content.
-func loadInstalled(l Layout, id string) *Course {
-	content := l.Content(id)
+func loadInstalled(l Layout, id string) *Course { return loadContent(l.Content(id), id) }
+
+// loadContent reads the course tree at content.
+func loadContent(content, id string) *Course {
 	co := &Course{ID: id, Title: id, Source: readSource(content).Source}
-	m, err := labspec.LoadCourseManifest(os.DirFS(content))
+	fsys := os.DirFS(content)
+	m, err := labspec.LoadCourseManifest(fsys)
+	if m != nil { // also set when only the optional fields are wrong: doctor reads core:
+		co.Manifest, co.Title, co.Version = m, m.Title, m.Version
+	}
 	if err != nil {
 		co.Err = err
 		return co
 	}
-	co.Manifest, co.Title, co.Version = m, m.Title, m.Version
 	if m.ID != id {
 		co.Err = fmt.Errorf("course.yaml id %q does not match the directory %q", m.ID, id)
 		return co
 	}
+	dir := func(d string) (fs.FS, error) { return os.DirFS(filepath.Join(content, filepath.FromSlash(d))), nil }
+	if co.Err = co.readFiles(m, fsys, dir); co.Err != nil {
+		return co
+	}
 	co.Labs, co.Err = loadLabs(content, id)
 	return co
+}
+
+// readFiles resolves what the validated manifest m names in fsys; sub opens a directory of it.
+func (c *Course) readFiles(m *labspec.CourseManifest, fsys fs.FS, sub func(dir string) (fs.FS, error)) error {
+	if m.Teacher != "" {
+		data, err := fs.ReadFile(fsys, m.Teacher)
+		if err != nil {
+			return err
+		}
+		c.Teacher = string(data)
+	}
+	list, err := allowlist.Parse(m.ShowAllowlist)
+	if err != nil {
+		return err
+	}
+	c.Allowlist, c.Exporters, c.VM = list, m.Exporters(), m.VM
+	if m.Telemetry == nil || m.Telemetry.Dashboards == "" {
+		return nil
+	}
+	if c.Dashboards, err = sub(m.Telemetry.Dashboards); err != nil {
+		return err
+	}
+	return fs.WalkDir(c.Dashboards, ".", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".json") {
+			c.NumDashboards++
+		}
+		return err
+	})
 }
 
 // loadLabs reads the labs of the course tree at dir and checks that their container names are usable.
