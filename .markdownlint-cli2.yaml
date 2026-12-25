@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+config:
+  MD013: false   # line length: tables and ASCII diagrams
+  MD024: {siblings_only: true}   # changelog repeats Added/Changed under each release
+  MD033: false   # inline HTML allowed in docs
+  MD060: false   # compact |---| table separators are fine
+ignores:
+  - ".claude/**"
+  - "dist/**"
+  - ".superpowers/**"            # local planning notes (gitignored)
+  - "internal/mcp/teacher/**"    # persona and prompt texts sent to the model: no headings by design
