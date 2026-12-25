@@ -20,6 +20,11 @@ func TestParse(t *testing.T) {
 		{"", Version{}, false},
 		{"1.2.3-", Version{}, false},
 		{"1.2.-3", Version{}, false},
+		{"1.2.3-01", Version{}, false},
+		{"1.2.3-rc.01", Version{}, false},
+		{"1.2.3-0", Version{Major: 1, Minor: 2, Patch: 3, Pre: "0"}, true},
+		{"1.2.3-0a", Version{Major: 1, Minor: 2, Patch: 3, Pre: "0a"}, true},
+		{"1.2.3--5", Version{Major: 1, Minor: 2, Patch: 3, Pre: "-5"}, true},
 	} {
 		got, err := Parse(tc.in)
 		if (err == nil) != tc.ok || got != tc.want {
@@ -36,6 +41,7 @@ func TestCompare(t *testing.T) {
 		{"0.9.9", "0.10.0"},
 		{"1.2.3-1", "1.2.3-alpha"},
 		{"1.2.3-rc", "1.2.3-rc.1"},
+		{"1.2.3-9", "1.2.3--5"},
 	} {
 		lo, hi := mustParse(t, tc.lo), mustParse(t, tc.hi)
 		if Compare(lo, hi) != -1 || Compare(hi, lo) != 1 || Compare(lo, lo) != 0 {

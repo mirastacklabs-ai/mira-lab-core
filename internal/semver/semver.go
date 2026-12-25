@@ -33,6 +33,11 @@ func Parse(s string) (Version, error) {
 			return Version{}, fmt.Errorf("invalid version %q: %w", s, err)
 		}
 	}
+	for _, id := range strings.Split(m[4], ".") {
+		if len(id) > 1 && id[0] == '0' && numeric(id) {
+			return Version{}, fmt.Errorf("invalid version %q: numeric prerelease identifier %q has a leading zero", s, id)
+		}
+	}
 	return Version{Major: n[0], Minor: n[1], Patch: n[2], Pre: m[4]}, nil
 }
 
@@ -58,16 +63,20 @@ func Compare(a, b Version) int {
 	return cmp.Compare(len(as), len(bs))
 }
 
+// numeric reports whether a prerelease identifier is a number: digits only, so "-5" is a word.
+func numeric(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
 // compareIdent compares prerelease identifiers: numbers numerically and below words.
 func compareIdent(a, b string) int {
-	x, errA := strconv.Atoi(a)
-	y, errB := strconv.Atoi(b)
+	x, y := numeric(a), numeric(b)
 	switch {
-	case errA == nil && errB == nil:
-		return cmp.Compare(x, y)
-	case errA == nil:
+	case x && y: // no leading zeros, so the longer number is the larger one
+		return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b))
+	case x:
 		return -1
-	case errB == nil:
+	case y:
 		return 1
 	}
 	return strings.Compare(a, b)
