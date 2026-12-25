@@ -45,6 +45,8 @@ type MapTask struct {
 
 // Map is the whole curriculum with the learner's status.
 type Map struct {
+	Course   string   `json:"course,omitempty"` // course id; BuildMap leaves it and Title empty
+	Title    string   `json:"title,omitempty"`
 	Labs     []MapLab `json:"labs"`
 	Done     int      `json:"done"`
 	Total    int      `json:"total"`

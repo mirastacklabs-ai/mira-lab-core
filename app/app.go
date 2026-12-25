@@ -12,11 +12,13 @@ import (
 	"io/fs"
 	"os"
 	"runtime"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/doctor"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/probe"
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/semver"
 	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
 
@@ -103,12 +105,12 @@ func newRoot(o Options, p probe.Probe, st streams, tty bool) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.SetOut(out)
-	root.AddCommand(newDoctor(p, out, tty), newVersion(o, out), newLab(o, st, tty), newCourse(o, st, tty), newMCP(o, st))
+	root.AddCommand(newDoctor(o, p, out, tty), newVersion(o, out), newLab(o, st, tty), newCourse(o, st, tty), newMCP(o, st))
 	root.AddCommand(newGenDocs(root))
 	return root
 }
 
-func newDoctor(p probe.Probe, out io.Writer, tty bool) *cobra.Command {
+func newDoctor(o Options, p probe.Probe, out io.Writer, tty bool) *cobra.Command {
 	var asJSON, noColor bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
@@ -116,6 +118,7 @@ func newDoctor(p probe.Probe, out io.Writer, tty bool) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			rep := doctor.Run(p)
+			addCourses(&rep, o)
 			var err error
 			if asJSON {
 				err = doctor.WriteJSON(out, rep)
@@ -148,4 +151,64 @@ func newVersion(o Options, out io.Writer) *cobra.Command {
 			return err
 		},
 	}
+}
+
+// addCourses adds the `courses` row when courses are installed: are they usable, and made for this core version?
+func addCourses(rep *doctor.Report, o Options) {
+	r := coursesResult(o)
+	if r == nil {
+		return
+	}
+	rep.Checks = append(rep.Checks, *r)
+	if r.Status == doctor.Pass {
+		rep.Summary.Pass++
+	} else {
+		rep.Summary.Warn++
+	}
+}
+
+func coursesResult(o Options) *doctor.Result {
+	r := &doctor.Result{ID: "courses", Name: "Courses", Status: doctor.Warn}
+	cat, err := openCatalog(o, os.Getenv)
+	if err != nil {
+		r.Detail = err.Error()
+		return r
+	}
+	version := coreVersion(o.Build.withDefaults(), readBuildInfo)
+	n := 0
+	var problems []string
+	for _, c := range cat.Courses {
+		if c.Embedded {
+			continue
+		}
+		n++
+		switch {
+		case c.Manifest != nil && !allowsCore(c.Manifest.Core, version):
+			problems = append(problems, fmt.Sprintf("%s needs mira-lab-core %s (this is %s)", c.ID, c.Manifest.Core, version))
+		case c.Err != nil:
+			problems = append(problems, fmt.Sprintf("%s is broken: %s", c.ID, strings.ReplaceAll(c.Err.Error(), "\n", "; ")))
+		}
+	}
+	switch {
+	case n == 0:
+		return nil
+	case len(problems) > 0:
+		r.Detail = strings.Join(problems, "; ")
+		r.Fix = "install a compatible version with mira course add, or update mira"
+	case n == 1:
+		r.Status, r.Detail = doctor.Pass, "1 course, all compatible with mira-lab-core "+version
+	default:
+		r.Status, r.Detail = doctor.Pass, fmt.Sprintf("%d courses, all compatible with mira-lab-core %s", n, version)
+	}
+	return r
+}
+
+// allowsCore reports whether the course constraint admits the core version. A dev build is not checked.
+func allowsCore(constraint, version string) bool {
+	v, err := semver.Parse(version)
+	if err != nil {
+		return true
+	}
+	c, err := semver.ParseConstraint(constraint)
+	return err != nil || c.Allows(v) // a bad constraint shows as a broken course
 }

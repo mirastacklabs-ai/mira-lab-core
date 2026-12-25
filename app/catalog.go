@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/debug"
+	"strings"
 
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/catalog"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
@@ -16,6 +17,25 @@ import (
 
 // coreModule is the module path of mira-lab-core.
 const coreModule = "github.com/mirastacklabs-ai/mira-lab-core"
+
+// readBuildInfo is replaced by tests: a test binary is not a release.
+var readBuildInfo = debug.ReadBuildInfo
+
+// noCourseError says that there is no course to act on, and what to do about it.
+type noCourseError struct{ msg string }
+
+func (e noCourseError) Error() string { return e.msg }
+
+func noCourse(cat *catalog.Catalog) error {
+	if len(cat.Courses) == 0 {
+		return noCourseError{"No course installed. Add one with: mira course add <dir|file.tar.gz|https-url|name>"}
+	}
+	var ids []string
+	for _, c := range cat.Courses {
+		ids = append(ids, c.ID)
+	}
+	return noCourseError{fmt.Sprintf("No course selected (installed: %s). Pick one: mira course use <id>", strings.Join(ids, ", "))}
+}
 
 // homeLayout resolves core's home and refuses clab-mira-rdma's.
 func homeLayout(getenv func(string) string) (catalog.Layout, error) {
