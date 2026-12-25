@@ -26,7 +26,7 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
-      - -X main.version={{ .Tag }}
+      - -X main.version={{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }}
       - -X main.commit={{ .FullCommit }}
       - -X main.date={{ .CommitDate }}
     mod_timestamp: "{{ .CommitTimestamp }}"
@@ -36,10 +36,19 @@ archives:
     ids: [mira]
     formats: [tar.gz]
     name_template: "mira_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # Commit time on every entry, so rebuilding a commit gives byte-identical archives.
+    builds_info:
+      mtime: "{{ .CommitDate }}"
     files:
-      - LICENSE
-      - README.md
-      - THIRD_PARTY_NOTICES
+      - src: LICENSE
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: THIRD_PARTY_NOTICES
+        info:
+          mtime: "{{ .CommitDate }}"
 
 # Archives and their SBOMs are all listed in (and signed through) checksums.txt.
 checksum:
@@ -72,7 +81,7 @@ release:
   github:
     owner: mirastacklabs-ai
     name: mira-lab-core
-  draft: false
+  draft: true # release.yml publishes it only after the signature and checksums verify
   prerelease: auto
   name_template: "mira {{ .Tag }}"
 

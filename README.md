@@ -4,7 +4,7 @@ The engine for new Mira courses, compute first: the `mira` CLI, lab engine, lab 
 telemetry and helper binaries. Course repositories hold the content (labs, dashboards, images). Learners add a course
 to the released `mira` at run time, or a course builds its own binary with the course embedded.
 
-**Status: C1, v0.2.0: courses are installed and run side by side.** Copied from
+**Status: C1, v0.2.0 (tagged when C1 merges): courses are installed and run side by side.** Copied from
 [clab-mira-rdma](https://github.com/mirastacklabs-ai/clab-mira-rdma)@`5a4552a`, which keeps its own engine. Tutor,
 telemetry and VM defaults are still those of the RDMA course (see the ledger below). Design and milestones are in
 [concept.md](concept.md), implementation plans in [docs/plans/](docs/plans/).
@@ -12,7 +12,7 @@ telemetry and VM defaults are still those of the RDMA course (see the ledger bel
 ## Install
 
 Releases carry `mira` for `linux/amd64`, `linux/arm64` and `darwin/arm64`, `checksums.txt`, SPDX SBOMs and a cosign
-keyless signature of the checksums. Docker is required; on macOS the labs run in the `colima-mira` VM.
+keyless signature of the checksums. The first release is v0.2.0 (tagged when C1 merges). Docker is required; on macOS the labs run in the `colima-mira` VM.
 
 ```sh
 v=0.2.0 os=darwin arch=arm64

@@ -64,9 +64,9 @@ func ResolveContext(flag string, getenv func(string) string, goos string) string
 	return ""
 }
 
-// ReleaseTag returns version without "v" if it names a release, else "" (dev builds, commits after a tag).
+// ReleaseTag returns version without "v" if it names a release, else "" (dev builds, commits after a tag, snapshots).
 func ReleaseTag(version string) string {
-	if m := semver.FindStringSubmatch(version); m != nil && !describe.MatchString(version) {
+	if m := semver.FindStringSubmatch(version); m != nil && !describe.MatchString(version) && !strings.Contains(version, "-SNAPSHOT") {
 		return m[1]
 	}
 	return ""

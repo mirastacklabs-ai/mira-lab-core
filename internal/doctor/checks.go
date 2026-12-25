@@ -112,7 +112,7 @@ func checkCPU(p probe.Probe) Result {
 	case n < 4:
 		return Result{Status: Fail, Detail: detail + " (need >= 4)", Fix: "give the machine/VM at least 4 CPUs (8 recommended)"}
 	case n < 8:
-		return Result{Status: Warn, Detail: detail + " (8 recommended)", Fix: "the AF_XDP switch is CPU-hungry; 8 or more CPUs is recommended"}
+		return Result{Status: Warn, Detail: detail + " (8 recommended)", Fix: "larger labs are CPU-hungry; 8 or more CPUs is recommended"}
 	}
 	return Result{Status: Pass, Detail: detail}
 }

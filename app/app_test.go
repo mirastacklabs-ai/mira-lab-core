@@ -411,6 +411,7 @@ func TestCoreVersion(t *testing.T) {
 		{"core is main, dev build", "", info(core), "dev"},
 		{"core is main, describe", "v0.2.0-3-gabc", info(core), "dev"},
 		{"core is main, not a version", "abc123", info(core), "dev"},
+		{"core is main, goreleaser snapshot", "0.1.0-SNAPSHOT-deb60c9", info(core), "dev"},
 		{"dependency", "v9.0.0", info("x/course", dep("v0.2.1")), "0.2.1"},
 		{"devel dependency", "v9.0.0", info("x/course", dep("(devel)")), "dev"},
 		{"empty dependency", "v9.0.0", info("x/course", dep("")), "dev"},

@@ -158,18 +158,33 @@ func TestTwoCoursesSideBySide(t *testing.T) {
 			t.Errorf("%s: course=%q total=%d done=%d", id, m.Course, m.Total, m.Done)
 		}
 	}
+	_, l2, err := cat.Resolve("beta/m2-world")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb := course.NewProgress()
+	pb.RecordCheck(l2, "hello", false, course.ByLearner, time.Now())
+	if err := (course.File{Path: layout.Progress("beta")}).Save(pb); err != nil {
+		t.Fatal(err)
+	}
 	check("alpha", 1, 1)
 	check("beta", 2, 0)
 
-	// A lab command of each course writes its own file.
-	e.run(t, "course", "forget", "--course", "beta", "--yes")
-	check("alpha", 1, 1)
+	// Each course has its own progress file; alpha's m1-hello is not beta's, although both have that lab id.
 	for id, want := range map[string]bool{"alpha": true, "beta": false} {
-		p, err := (course.File{Path: filepath.Join(e.home, "courses", id, "progress.json")}).Load()
-		if _, serr := os.Stat(layout.Progress(id)); err != nil || serr != nil || (p.Labs["m1-hello"] != nil) != want {
-			t.Errorf("%s progress: %v %v %v", id, p, err, serr)
+		path := filepath.Join(e.home, "courses", id, "progress.json")
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("%s progress file: %v", id, err)
+		}
+		p, err := (course.File{Path: path}).Load()
+		if err != nil || (p.Labs["m1-hello"] != nil) != want {
+			t.Errorf("%s progress: %v %v", id, p, err)
 		}
 	}
+
+	// Forgetting one course's notes leaves the other course alone.
+	e.run(t, "course", "forget", "--course", "beta", "--yes")
+	check("alpha", 1, 1)
 
 	if after := e.outside(t); !reflect.DeepEqual(before, after) {
 		t.Errorf("written outside MIRA_LAB_HOME: before %d entries, after %d", len(before), len(after))

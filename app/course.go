@@ -97,8 +97,10 @@ func newCourse(o Options, st streams, tty bool) *cobra.Command {
 				if err != nil {
 					return nil, "", err
 				}
-				a := st.ActiveIn(dockerContextFor(dockerContext, os.Getenv))
-				return nil, "", fmt.Errorf("--course %s disagrees with the active lab %s/%s", courseID, a.Course, a.Lab)
+				if a := st.ActiveIn(dockerContextFor(dockerContext, os.Getenv)); a != nil {
+					return nil, "", fmt.Errorf("--course %s disagrees with the active lab %s/%s", courseID, a.Course, a.Lab)
+				}
+				return nil, "", fmt.Errorf("--course %s disagrees with the active course %s", courseID, active.ID)
 			}
 			c, err = active, usable(active)
 		case name != "": // the lab says which course
