@@ -34,7 +34,7 @@ func newMCP(o Options, out io.Writer) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// Probe once so a bad MIRA_HOME fails at startup, not on the first tool call.
+			// Probe once so a bad MIRA_LAB_HOME fails at startup, not on the first tool call.
 			probe, err := newEngine(o, io.Discard, dockerContext, false)
 			if err != nil {
 				return err

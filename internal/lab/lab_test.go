@@ -397,21 +397,24 @@ func TestResolveHome(t *testing.T) {
 		want       string
 		wantErr    bool
 	}{
-		{"default", "linux", map[string]string{"HOME": "/home/u"}, "/home/u/.mira", false},
-		{"relative", "linux", map[string]string{"HOME": "/home/u", "MIRA_HOME": "rel/x"}, "", true},
-		{"colon", "linux", map[string]string{"HOME": "/home/u", "MIRA_HOME": "/home/u/a:b"}, "", true},
-		{"equals home", "linux", map[string]string{"HOME": "/home/u", "MIRA_HOME": "/home/u/"}, "", true},
-		{"darwin default", "darwin", map[string]string{"HOME": "/Users/u"}, "/Users/u/.mira", false},
-		{"darwin under home", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_HOME": "/Users/u/x/y"}, "/Users/u/x/y", false},
-		{"darwin outside home", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_HOME": "/tmp/m"}, "", true},
-		{"darwin sibling prefix", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_HOME": "/Users/uu/m"}, "", true},
-		{"darwin dotdot", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_HOME": "/Users/u/../v"}, "", true},
-		{"linux anywhere", "linux", map[string]string{"HOME": "/home/u", "MIRA_HOME": "/srv/mira"}, "/srv/mira", false},
+		{"default", "linux", map[string]string{"HOME": "/home/u"}, "/home/u/.mira-lab", false},
+		{"relative", "linux", map[string]string{"HOME": "/home/u", "MIRA_LAB_HOME": "rel/x"}, "", true},
+		{"colon", "linux", map[string]string{"HOME": "/home/u", "MIRA_LAB_HOME": "/home/u/a:b"}, "", true},
+		{"equals home", "linux", map[string]string{"HOME": "/home/u", "MIRA_LAB_HOME": "/home/u/"}, "", true},
+		{"darwin default", "darwin", map[string]string{"HOME": "/Users/u"}, "/Users/u/.mira-lab", false},
+		{"darwin under home", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_LAB_HOME": "/Users/u/x/y"}, "/Users/u/x/y", false},
+		{"darwin outside home", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_LAB_HOME": "/tmp/m"}, "", true},
+		{"darwin sibling prefix", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_LAB_HOME": "/Users/uu/m"}, "", true},
+		{"darwin dotdot", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_LAB_HOME": "/Users/u/../v"}, "", true},
+		{"linux anywhere", "linux", map[string]string{"HOME": "/home/u", "MIRA_LAB_HOME": "/srv/mira"}, "/srv/mira", false},
 	}
 	for _, c := range cases {
 		got, err := ResolveHome(env(c.env), c.goos)
 		if (err != nil) != c.wantErr || got != c.want {
 			t.Errorf("%s: got %q, %v", c.name, got, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "MIRA_LAB_HOME") {
+			t.Errorf("%s: error should name MIRA_LAB_HOME: %v", c.name, err)
 		}
 	}
 }

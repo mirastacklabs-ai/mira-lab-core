@@ -2,7 +2,7 @@
 
 // Package telemetry injects the observability nodes of plan P5 (VictoriaMetrics and Grafana) into an extracted lab
 // topology, together with the scrape config and the Grafana provisioning tree. It only ever edits the extracted copy
-// under $MIRA_HOME, never the lab sources, and `mira lab verify` never calls it (D66).
+// under $MIRA_LAB_HOME, never the lab sources, and `mira lab verify` never calls it (D66).
 package telemetry
 
 import (

@@ -27,6 +27,9 @@ func newEngine(o Options, out io.Writer, dockerContext string, color bool) (*lab
 	if err != nil {
 		return nil, err
 	}
+	if err := lab.GuardHome(home); err != nil {
+		return nil, err
+	}
 	ctx := runner.ResolveContext(dockerContext, os.Getenv, runtime.GOOS)
 	d := &runner.Docker{Context: ctx, ClabImage: runner.ClabImage(os.Getenv), HostImage: runner.HostImage(version, os.Getenv),
 		SwitchImage: runner.SwitchImage(version, os.Getenv), IbsimImage: runner.IbsimImage(version, os.Getenv), PortSpeed: runner.PortSpeed(ctx, os.Getenv),

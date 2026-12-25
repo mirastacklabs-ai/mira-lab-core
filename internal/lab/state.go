@@ -50,7 +50,7 @@ type CheckRecord struct {
 	Time   time.Time `json:"time"`
 }
 
-// State is the content of $MIRA_HOME/state.json: at most one active lab per docker context.
+// State is the content of $MIRA_LAB_HOME/state.json: at most one active lab per docker context.
 type State struct {
 	Active map[string]*Active `json:"active"`
 }

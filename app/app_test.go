@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func TestVersion(t *testing.T) {
 func TestMCPCommandServesInitialize(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("MIRA_HOME", home+"/mira")
+	t.Setenv("MIRA_LAB_HOME", home+"/mira")
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	o := testOptions()
@@ -137,7 +138,7 @@ func TestRunVersionDefaults(t *testing.T) {
 }
 
 func TestEngineImagesUseBuildVersion(t *testing.T) {
-	t.Setenv("MIRA_HOME", t.TempDir())
+	t.Setenv("MIRA_LAB_HOME", t.TempDir())
 	for _, k := range []string{"MIRA_HOST_IMAGE", "MIRA_SWITCH_IMAGE", "MIRA_IBSIM_IMAGE"} {
 		t.Setenv(k, "")
 	}
@@ -157,8 +158,19 @@ func TestEngineImagesUseBuildVersion(t *testing.T) {
 	}
 }
 
+func TestEngineRefusesRdmaLayout(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MIRA_LAB_HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "progress.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newEngine(Options{}, io.Discard, "", false); err == nil || !strings.Contains(err.Error(), "clab-mira-rdma") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestEngineDashboardsWired(t *testing.T) {
-	t.Setenv("MIRA_HOME", t.TempDir())
+	t.Setenv("MIRA_LAB_HOME", t.TempDir())
 	o := Options{Course: Course{Dashboards: fstest.MapFS{"fabric.json": {Data: []byte("{}")}}}}
 	e, err := newEngine(o, io.Discard, "", false)
 	if err != nil {
@@ -173,7 +185,7 @@ func TestEngineDashboardsWired(t *testing.T) {
 }
 
 func TestRunNilLabs(t *testing.T) {
-	t.Setenv("MIRA_HOME", t.TempDir())
+	t.Setenv("MIRA_LAB_HOME", t.TempDir())
 	code, _, errs := runApp(Options{}, "lab", "list")
 	if code != 0 || errs != "" {
 		t.Errorf("code=%d stderr=%q", code, errs)

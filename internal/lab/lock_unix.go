@@ -14,20 +14,20 @@ import (
 	"time"
 )
 
-// lock takes an exclusive flock on Home/state.lock so concurrent mira commands cannot corrupt the state. It polls,
-// so it honours ctx and can tell the user why it is waiting.
-func (e *Engine) lock(ctx context.Context) (func(), error) {
-	if err := os.MkdirAll(e.Home, 0o755); err != nil {
+// LockHome takes an exclusive flock on home/state.lock so concurrent mira commands cannot corrupt what is under home.
+// It polls, so it honours ctx and can tell the user why it is waiting. wait bounds that (0 = forever), then ErrBusy.
+func LockHome(ctx context.Context, home string, wait time.Duration) (func(), error) {
+	if err := os.MkdirAll(home, 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(e.Home, "state.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(filepath.Join(home, "state.lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}
 	told := false
 	var deadline <-chan time.Time
-	if e.LockWait > 0 {
-		t := time.NewTimer(e.LockWait)
+	if wait > 0 {
+		t := time.NewTimer(wait)
 		defer t.Stop()
 		deadline = t.C
 	}
@@ -40,7 +40,7 @@ func (e *Engine) lock(ctx context.Context) (func(), error) {
 			_ = f.Close()
 			return nil, err
 		}
-		if !told && e.LockWait == 0 {
+		if !told && wait == 0 {
 			fmt.Fprintln(os.Stderr, "waiting for another mira lab command...")
 			told = true
 		}

@@ -42,7 +42,7 @@ type Engine struct {
 	Exec    runner.Exec
 	Clab    runner.Clab
 	Store   Store
-	Home    string // $MIRA_HOME; labs are extracted to Home/labs/<name>
+	Home    string // $MIRA_LAB_HOME; labs are extracted to Home/labs/<name>
 	Context string // docker context ("" = current)
 	Out     io.Writer
 	Color   bool
@@ -143,33 +143,51 @@ func (e *Engine) announceGrafana(ctx context.Context, url string) {
 	}
 }
 
-// ResolveHome returns $MIRA_HOME or ~/.mira. It must be absolute, free of ':' (docker -v syntax) and not $HOME
-// itself. On darwin it must lie under $HOME, the only tree Colima shares with the VM.
+// lock takes the engine lock, shared with every other writer under Home.
+func (e *Engine) lock(ctx context.Context) (func(), error) { return LockHome(ctx, e.Home, e.LockWait) }
+
+// ResolveHome returns $MIRA_LAB_HOME or ~/.mira-lab. It must be absolute, free of ':' (docker -v syntax), not $HOME
+// itself and not ~/.mira, which belongs to clab-mira-rdma. On darwin it must lie under $HOME, the only tree Colima
+// shares with the VM. The home variable of clab-mira-rdma is never read.
 func ResolveHome(getenv func(string) string, goos string) (string, error) {
 	user := getenv("HOME")
-	home := getenv("MIRA_HOME")
+	home := getenv("MIRA_LAB_HOME")
 	if home == "" {
 		if user == "" {
-			return "", errors.New("cannot determine home directory: set MIRA_HOME")
+			return "", errors.New("cannot determine home directory: set MIRA_LAB_HOME")
 		}
-		home = filepath.Join(user, ".mira")
+		home = filepath.Join(user, ".mira-lab")
 	}
 	if !filepath.IsAbs(home) {
-		return "", fmt.Errorf("MIRA_HOME %q must be an absolute path", home)
+		return "", fmt.Errorf("MIRA_LAB_HOME %q must be an absolute path", home)
 	}
 	home = filepath.Clean(home)
 	switch {
 	case strings.Contains(home, ":"):
-		return "", fmt.Errorf("MIRA_HOME %q must not contain ':'", home)
+		return "", fmt.Errorf("MIRA_LAB_HOME %q must not contain ':'", home)
 	case user != "" && home == filepath.Clean(user):
-		return "", fmt.Errorf("MIRA_HOME must not be $HOME itself (%s): use a subdirectory", home)
+		return "", fmt.Errorf("MIRA_LAB_HOME must not be $HOME itself (%s): use a subdirectory", home)
+	case user != "" && home == filepath.Join(user, ".mira"):
+		return "", fmt.Errorf("MIRA_LAB_HOME %q is the home of clab-mira-rdma: use another directory", home)
 	}
 	if goos == "darwin" {
 		if rel, err := filepath.Rel(filepath.Clean(user), home); user == "" || err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
-			return "", fmt.Errorf("MIRA_HOME %q must be under $HOME (%s): Colima only mounts $HOME into the lab VM", home, user)
+			return "", fmt.Errorf("MIRA_LAB_HOME %q must be under $HOME (%s): Colima only mounts $HOME into the lab VM", home, user)
 		}
 	}
 	return home, nil
+}
+
+// GuardHome fails if home looks like clab-mira-rdma's (a top-level progress.json, which core never writes there).
+// Call it before any write.
+func GuardHome(home string) error {
+	switch _, err := os.Lstat(filepath.Join(home, "progress.json")); {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	}
+	return fmt.Errorf("%s holds a progress.json, so it looks like the home of clab-mira-rdma: set MIRA_LAB_HOME to another directory", home)
 }
 
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,40}$`)

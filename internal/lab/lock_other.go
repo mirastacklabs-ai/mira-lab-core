@@ -4,7 +4,10 @@
 
 package lab
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
-// lock is a no-op where flock is unavailable.
-func (e *Engine) lock(context.Context) (func(), error) { return func() {}, nil }
+// LockHome is a no-op where flock is unavailable.
+func LockHome(context.Context, string, time.Duration) (func(), error) { return func() {}, nil }
