@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"regexp"
@@ -243,7 +244,7 @@ func checkTeacher(fsys fs.FS, p string) (string, error) {
 	if !info.Mode().IsRegular() || info.Size() > maxTeacherBytes {
 		return "", fmt.Errorf("%q must be a regular file of at most %d KiB", p, maxTeacherBytes>>10)
 	}
-	data, err := fs.ReadFile(fsys, clean)
+	data, err := ReadTeacher(fsys, clean)
 	if err != nil {
 		return "", err
 	}
@@ -251,6 +252,20 @@ func checkTeacher(fsys fs.FS, p string) (string, error) {
 		return "", fmt.Errorf("%q is not UTF-8", p)
 	}
 	return clean, nil
+}
+
+// ReadTeacher reads a course's teacher file, never more than the size limit whatever the file system says of it.
+func ReadTeacher(fsys fs.FS, name string) ([]byte, error) {
+	f, err := fsys.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxTeacherBytes+1))
+	if err == nil && len(data) > maxTeacherBytes {
+		err = fmt.Errorf("%q is larger than %d KiB", name, maxTeacherBytes>>10)
+	}
+	return data, err
 }
 
 // checkDashboards checks every *.json file at or below dir, which is what telemetry copies. Other files are not used.

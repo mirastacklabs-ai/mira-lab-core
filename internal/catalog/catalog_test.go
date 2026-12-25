@@ -52,7 +52,7 @@ func embeddedFix(t *testing.T) *Embedded {
 
 func open(t *testing.T, l Layout, emb *Embedded) *Catalog {
 	t.Helper()
-	c, err := Open(l, emb)
+	c, err := Open(l, emb, "0.2.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestOpenRefusesLongEmbeddedContainerName(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(dir, lab, "lab.yaml"), strings.Replace(string(data), "id: m1-hello", "id: "+lab, 1))
-	_, err = Open(Layout{Root: t.TempDir()}, &Embedded{ID: id, Labs: os.DirFS(dir)})
+	_, err = Open(Layout{Root: t.TempDir()}, &Embedded{ID: id, Labs: os.DirFS(dir)}, "0.2.0")
 	if err == nil || !strings.Contains(err.Error(), "embedded labs are invalid") || !strings.Contains(err.Error(), "invalid lab name") {
 		t.Errorf("err = %v", err)
 	}
@@ -325,7 +325,30 @@ func TestOpenEmbeddedContent(t *testing.T) {
 		t.Error(err)
 	}
 	emb.Content = fstest.MapFS{"course.yaml": {Data: []byte("id: other\ntitle: O\nversion: 1.0.0\n")}}
-	if _, err := Open(Layout{Root: t.TempDir()}, emb); err == nil || err.Error() != `app.Course.Content: id "other" does not match "fix"` {
+	if _, err := Open(Layout{Root: t.TempDir()}, emb, "0.2.0"); err == nil || err.Error() != `app.Course.Content: id "other" does not match "fix"` {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// A course for a newer core says so, not which of its new values this core does not know.
+func TestOpenChecksCoreBeforeFields(t *testing.T) {
+	l := home(t, "hostonly")
+	manifest := "id: hostonly\ntitle: H\nversion: 0.1.0\ncore: \">=99.0.0\"\ntelemetry: {exporters: [future]}\n"
+	if err := os.WriteFile(filepath.Join(l.Content("hostonly"), "course.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for core, want := range map[string]string{
+		"0.3.0":  "hostonly needs mira-lab-core >=99.0.0; this is 0.3.0",
+		"99.0.0": `unknown "future"`,
+		"dev":    `unknown "future"`,
+		"":       `unknown "future"`,
+	} {
+		c, err := Open(l, nil, core)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if co := c.Courses[0]; co.Err == nil || !strings.Contains(co.Err.Error(), want) || co.Manifest == nil {
+			t.Errorf("core %q: err = %v, want %q", core, co.Err, want)
+		}
 	}
 }

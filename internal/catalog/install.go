@@ -144,7 +144,7 @@ func (i Installer) Add(ctx context.Context, src Source) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Course: loadInstalled(i.Layout, m.ID), Previous: previous}, nil
+	return Result{Course: loadInstalled(i.Layout, m.ID, i.CoreVersion), Previous: previous}, nil
 }
 
 func (i Installer) now() time.Time {
@@ -181,7 +181,7 @@ func (i Installer) Check(ctx context.Context, src Source) (*Course, error) {
 	if err != nil {
 		return nil, err
 	}
-	co := loadContent(staging, m.ID)
+	co := loadContent(staging, m.ID, i.CoreVersion)
 	if co.Err != nil {
 		return nil, co.Err
 	}

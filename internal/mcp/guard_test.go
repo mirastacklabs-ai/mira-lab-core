@@ -12,7 +12,7 @@ import (
 )
 
 // hostOnly is the show_allowlist of testdata/courses/hostonly (compute's).
-var hostOnly = []string{"ps ...", "pstree ...", "top -b -n1", "cat /proc/*", "uptime", "pidstat ...", "mpstat ..."}
+var hostOnly = []string{"ps", "pstree", "top -b -n1", "cat /proc/*", "uptime", "pidstat", "mpstat"}
 
 func courseList(t *testing.T) allowlist.List {
 	t.Helper()
@@ -64,7 +64,9 @@ func TestParseReadOnly(t *testing.T) {
 		"ps \u00e9",
 		// outside the patterns
 		"sh -c id",
-		"ps -o x",
+		"ps -xo f",
+		"pidstat -e sh",
+		"timeout 1 rm x",
 		"ps ../x",
 		"cat /etc/shadow",
 		"cat /proc/../etc/shadow",
@@ -99,14 +101,5 @@ func TestParseReadOnlyNamesThePatterns(t *testing.T) {
 	_, err = ParseReadOnly("ps", nil)
 	if err == nil || strings.Contains(err.Error(), "`ps") || !strings.Contains(err.Error(), "`cat /root/results/*`") {
 		t.Errorf("without a course: %v", err)
-	}
-}
-
-func TestShellJoinRoundTrip(t *testing.T) {
-	if got := ShellJoin([]string{"mira-cli", "show", "it's"}); got != `'mira-cli' 'show' 'it'\''s'` {
-		t.Errorf("got %s", got)
-	}
-	if got := ShellJoin(nil); got != "" {
-		t.Errorf("empty: %q", got)
 	}
 }

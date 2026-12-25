@@ -122,7 +122,7 @@ func TestLoadCourseManifestHostOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Teacher != "teacher/instructions.md" || len(m.ShowAllowlist) != 7 {
+	if m.Teacher != "teacher/instructions.md" || !slices.Equal(m.ShowAllowlist, []string{"ps", "pstree", "top -b -n1", "cat /proc/*", "uptime", "pidstat", "mpstat"}) {
 		t.Errorf("teacher %q, allowlist %q", m.Teacher, m.ShowAllowlist)
 	}
 	if m.VM == nil || m.VM.Profile != "default" || m.VM.MemoryGiB != 4 || m.VM.SwapGiB != 1 ||
@@ -261,5 +261,33 @@ func TestCoreCheckedBeforeFields(t *testing.T) {
 	var fe *FieldError
 	if m != nil || err == nil || errors.As(err, &fe) {
 		t.Errorf("a C1 problem must stay a plain error: %+v, %v", m, err)
+	}
+}
+
+// growing is a file system whose files are larger than their Lstat says.
+type growing struct {
+	fstest.MapFS
+	size int
+}
+
+func (g growing) Open(name string) (fs.File, error) {
+	if name != "t.md" {
+		return g.MapFS.Open(name)
+	}
+	return fstest.MapFS{name: {Data: []byte(strings.Repeat("x", g.size))}}.Open(name)
+}
+
+func TestReadTeacherLimited(t *testing.T) {
+	fsys := manifestFS("teacher: t.md\n", map[string]string{"t.md": "x"})
+	wantErr := "teacher"
+	_, err := LoadCourseManifest(growing{fsys, 65 << 10})
+	if err == nil || !strings.Contains(err.Error(), wantErr) {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := ReadTeacher(growing{fsys, 65 << 10}, "t.md"); err == nil {
+		t.Error("ReadTeacher took a file over the limit")
+	}
+	if data, err := ReadTeacher(growing{fsys, 64 << 10}, "t.md"); err != nil || len(data) != 64<<10 {
+		t.Errorf("len %d err %v", len(data), err)
 	}
 }

@@ -51,8 +51,9 @@ type Catalog struct {
 // ErrNoCourse means that no course is current: none is usable, or several are and none was selected.
 var ErrNoCourse = errors.New("no course installed")
 
-// Open reads the courses below l. It writes nothing. A broken installed course is listed with Err set.
-func Open(l Layout, emb *Embedded) (*Catalog, error) {
+// Open reads the courses below l. It writes nothing. A broken installed course is listed with Err set; coreVersion
+// ("" or "dev" = unknown) lets it say that the course needs a newer core rather than name a field of it.
+func Open(l Layout, emb *Embedded, coreVersion string) (*Catalog, error) {
 	c := &Catalog{Layout: l}
 	if emb != nil {
 		labs, err := labspec.LoadCourse(emb.Labs, emb.ID)
@@ -86,7 +87,7 @@ func Open(l Layout, emb *Embedded) (*Catalog, error) {
 		if _, err := os.Lstat(l.Content(id)); errors.Is(err, fs.ErrNotExist) {
 			continue // a removed course: only its progress is left
 		}
-		c.Courses = append(c.Courses, loadInstalled(l, id))
+		c.Courses = append(c.Courses, loadInstalled(l, id, coreVersion))
 	}
 	return c, nil
 }
@@ -107,10 +108,12 @@ func loadEmbeddedContent(co *Course, content fs.FS) error {
 }
 
 // loadInstalled reads courses/<id>/content.
-func loadInstalled(l Layout, id string) *Course { return loadContent(l.Content(id), id) }
+func loadInstalled(l Layout, id, coreVersion string) *Course {
+	return loadContent(l.Content(id), id, coreVersion)
+}
 
 // loadContent reads the course tree at content.
-func loadContent(content, id string) *Course {
+func loadContent(content, id, coreVersion string) *Course {
 	co := &Course{ID: id, Title: id, Source: readSource(content).Source}
 	fsys := os.DirFS(content)
 	m, err := labspec.LoadCourseManifest(fsys)
@@ -118,6 +121,13 @@ func loadContent(content, id string) *Course {
 		co.Manifest, co.Title, co.Version = m, m.Title, m.Version
 	}
 	if err != nil {
+		var fields *labspec.FieldError
+		if m != nil && errors.As(err, &fields) {
+			// Never a warning here: an unknown version just leaves the field error.
+			if cerr := (Installer{CoreVersion: coreVersion}).checkCore(m); cerr != nil {
+				err = cerr
+			}
+		}
 		co.Err = err
 		return co
 	}
@@ -136,7 +146,7 @@ func loadContent(content, id string) *Course {
 // readFiles resolves what the validated manifest m names in fsys; sub opens a directory of it.
 func (c *Course) readFiles(m *labspec.CourseManifest, fsys fs.FS, sub func(dir string) (fs.FS, error)) error {
 	if m.Teacher != "" {
-		data, err := fs.ReadFile(fsys, m.Teacher)
+		data, err := labspec.ReadTeacher(fsys, m.Teacher)
 		if err != nil {
 			return err
 		}

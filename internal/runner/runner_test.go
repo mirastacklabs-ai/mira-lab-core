@@ -3,9 +3,13 @@
 package runner
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -169,5 +173,37 @@ func TestResolveContextCompat(t *testing.T) {
 		if got := ResolveContext(c.flag, env(c.env), c.goos, c.exists); got != c.want {
 			t.Errorf("%s: got %q want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// stubDocker puts a docker on PATH that runs script.
+func stubDocker(t *testing.T, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestRunArgvNoShell(t *testing.T) {
+	stubDocker(t, `for a in "$@"; do echo "[$a]"; done; exit 3`)
+	out, exit, err := (&Docker{Context: "c"}).RunArgv(context.Background(), "clab-a-n1", []string{"ps", "-o", "a b;id"}, time.Minute)
+	want := "[--context]\n[c]\n[exec]\n[clab-a-n1]\n[timeout]\n[-k]\n[2]\n[60]\n[ps]\n[-o]\n[a b;id]\n"
+	if err != nil || exit != 3 || out != want {
+		t.Errorf("out %q exit %d err %v", out, exit, err)
+	}
+}
+
+func TestShowOutputCapped(t *testing.T) {
+	const note = "\n[output truncated at 1 MiB]"
+	stubDocker(t, `head -c 3000000 /dev/zero; exit 1`)
+	out, exit, err := (&Docker{}).RunArgv(context.Background(), "n", []string{"cat", "x"}, time.Minute)
+	if err != nil || exit != 1 || len(out) != 1<<20+len(note) || !strings.HasSuffix(out, note) {
+		t.Errorf("len %d exit %d err %v", len(out), exit, err)
+	}
+	stubDocker(t, `head -c 1048576 /dev/zero`)
+	if out, _, err := (&Docker{}).RunArgv(context.Background(), "n", []string{"cat", "x"}, time.Minute); err != nil || len(out) != 1<<20 {
+		t.Errorf("exactly 1 MiB: len %d err %v", len(out), err)
 	}
 }

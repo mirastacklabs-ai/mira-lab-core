@@ -204,8 +204,9 @@ func (t *tutor) addTools(s *mcp.Server) {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "show", Annotations: ann(true, false, false),
 		Description: "Run one read-only command on a lab node. It must match one of these patterns: " +
-			patternList(withBuiltin(t.allow)) + ". In a pattern, a path with * matches one file name and a final ... " +
-			"admits further plain arguments. No pipes, redirects or shell syntax. Nothing here changes the lab."},
+			patternList(withBuiltin(t.allow)) + ". In a pattern, a command name alone admits every read-only form core " +
+			"knows for it, /proc/* stands for the /proc and cgroup files core lists, another * for a file name, and a final " +
+			"... for further arguments core knows. No pipes, redirects or shell syntax. Nothing here changes the lab."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in showInput) (*mcp.CallToolResult, any, error) {
 			argv, err := ParseReadOnly(in.Cmd, t.allow)
 			if err != nil {

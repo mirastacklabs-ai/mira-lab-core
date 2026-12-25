@@ -67,7 +67,7 @@ func openCatalog(o Options, getenv func(string) string) (*catalog.Catalog, error
 	if o.Course.Labs != nil {
 		emb = &catalog.Embedded{ID: o.Course.ID, Title: o.Course.Title, Labs: o.Course.Labs, Content: o.Course.Content}
 	}
-	cat, err := catalog.Open(layout, emb)
+	cat, err := catalog.Open(layout, emb, coreVersion(o.Build.withDefaults(), readBuildInfo))
 	if err != nil {
 		return nil, err
 	}

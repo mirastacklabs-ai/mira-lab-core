@@ -18,6 +18,12 @@ type Exec interface {
 	Run(ctx context.Context, container, cmd string, timeout time.Duration) (stdout string, exit int, err error)
 }
 
+// ArgvExec runs a command inside a container without a shell, for commands a learner's tutor chose.
+type ArgvExec interface {
+	// RunArgv executes argv in container. Exit and err are as for Exec.Run; stdout is cut after 1 MiB.
+	RunArgv(ctx context.Context, container string, argv []string, timeout time.Duration) (stdout string, exit int, err error)
+}
+
 // Container describes one lab node container.
 type Container struct {
 	Name  string

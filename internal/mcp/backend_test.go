@@ -3,6 +3,10 @@
 package mcp
 
 import (
+	"context"
+	"io"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -10,6 +14,7 @@ import (
 
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/course"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/runner"
 	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
 
@@ -43,6 +48,60 @@ func TestEngineBackendLabInfo(t *testing.T) {
 	l.FS = fstest.MapFS{"README.md": {Data: []byte("# X\n")}}
 	if _, err := b.LabInfo("m9-x", "real-vs-modelled"); err == nil || err.Error() != "lab m9-x has no real-vs-modelled section" {
 		t.Fatalf("rvm: %v", err)
+	}
+}
+
+// argvExec records what `show` runs; its shell path must not be used.
+type argvExec struct {
+	t     *testing.T
+	ctr   string
+	argv  []string
+	limit time.Duration
+}
+
+func (f *argvExec) Run(_ context.Context, _, cmd string, _ time.Duration) (string, int, error) {
+	f.t.Errorf("show went through a shell: %q", cmd)
+	return "", 0, nil
+}
+
+func (f *argvExec) RunArgv(_ context.Context, ctr string, argv []string, limit time.Duration) (string, int, error) {
+	f.ctr, f.argv, f.limit = ctr, argv, limit
+	return "ok", 0, nil
+}
+
+// shellExec can only run a shell.
+type shellExec struct{ argvExec *argvExec }
+
+func (f shellExec) Run(ctx context.Context, ctr, cmd string, limit time.Duration) (string, int, error) {
+	return f.argvExec.Run(ctx, ctr, cmd, limit)
+}
+
+// runningBackend is a backend with an active lab of one node n1, executing through x.
+func runningBackend(t *testing.T, x runner.Exec) *EngineBackend {
+	t.Helper()
+	l := &labspec.Lab{Manifest: labspec.Manifest{ID: "m9-x", Title: "X", Topology: "x.clab.yml"},
+		FS: fstest.MapFS{"x.clab.yml": {Data: []byte("name: x\ntopology:\n  nodes:\n    n1: {kind: linux, image: alpine}\n")}}}
+	store := lab.Store{Path: filepath.Join(t.TempDir(), "state.json")}
+	if err := store.Save(lab.State{Active: map[string]*lab.Active{"ctx": {Lab: "m9-x", Name: "run1", Context: "ctx"}}}); err != nil {
+		t.Fatal(err)
+	}
+	return &EngineBackend{Labs: []*labspec.Lab{l}, NewEngine: func(io.Writer) (*lab.Engine, error) {
+		return &lab.Engine{Labs: []*labspec.Lab{l}, Exec: x, Store: store, Context: "ctx"}, nil
+	}}
+}
+
+func TestShowExecNoShell(t *testing.T) {
+	x := &argvExec{t: t}
+	out, exit, err := runningBackend(t, x).Exec(context.Background(), "n1", []string{"ps", "-o", "%cpu"})
+	if err != nil || exit != 0 || out != "ok" {
+		t.Fatalf("%q %d %v", out, exit, err)
+	}
+	if x.ctr != "clab-run1-n1" || !reflect.DeepEqual(x.argv, []string{"ps", "-o", "%cpu"}) || x.limit != time.Minute {
+		t.Errorf("container %q argv %q limit %s", x.ctr, x.argv, x.limit)
+	}
+	// Without a shell-free runner nothing is run at all.
+	if _, _, err := runningBackend(t, shellExec{x}).Exec(context.Background(), "n1", []string{"ps"}); err == nil {
+		t.Error("want an error from a runner that only has a shell")
 	}
 }
 

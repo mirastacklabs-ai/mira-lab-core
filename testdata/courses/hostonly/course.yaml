@@ -4,6 +4,6 @@ version: 0.1.0
 core: ">=0.2.0"
 requires: []
 teacher: teacher/instructions.md
-show_allowlist: ["ps ...", "pstree ...", "top -b -n1", "cat /proc/*", "uptime", "pidstat ...", "mpstat ..."]
+show_allowlist: ["ps", "pstree", "top -b -n1", "cat /proc/*", "uptime", "pidstat", "mpstat"]
 vm: {profile: default, memory_gib: 4, swap_gib: 1, modules: [br_netfilter]}
 telemetry: {exporters: [host], dashboards: dashboards/}

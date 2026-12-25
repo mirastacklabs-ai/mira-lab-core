@@ -35,7 +35,7 @@ func patternList(l allowlist.List) string {
 }
 
 // safeChars rejects shell metacharacters, quotes, control chars (newline,
-// tab...) and anything non-ASCII.
+// tab...) and anything non-ASCII. No shell runs and the registry refuses them too: a second layer.
 func safeChars(s string) bool {
 	for _, r := range s {
 		if r < ' ' || r > '~' || strings.ContainsRune(";|&$`<>(){}\\'\"", r) {
@@ -43,14 +43,4 @@ func safeChars(s string) bool {
 		}
 	}
 	return true
-}
-
-// ShellJoin single-quotes each argument for sh -c; an embedded quote is
-// written as quote, backslash, quote, quote.
-func ShellJoin(argv []string) string {
-	q := make([]string, len(argv))
-	for i, s := range argv {
-		q[i] = "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-	}
-	return strings.Join(q, " ")
 }
