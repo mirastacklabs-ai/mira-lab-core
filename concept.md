@@ -22,9 +22,9 @@ untouched: it keeps its own engine and does not consume core. Course repos built
 
 | ID | Change | Why (code evidence) |
 |---|---|---|
-| F1 | Load labs at runtime: embedded FS + `os.DirFS($MIRA_HOME/courses/<id>/labs)`; `mira course add/list/remove` | `labs/embed.go` compiles labs into the binary |
+| F1 | Load labs at runtime: embedded FS + `os.DirFS($MIRA_LAB_HOME/courses/<id>/content/labs)`; `mira course add/list/use/remove` | `labs/embed.go` compiles labs into the binary |
 | F2 | `course:` field in lab.yaml; namespaced id/alias (`compute/m1`); missing field = the embedding binary's course id (`app.Course.ID`, additive) | `Alias()` = module → `m1` collides across courses |
-| F3 | Progress, state and curriculum map scoped per course, under core's own home (`$MIRA_HOME/courses/<id>/`). Core never reads, rewrites or migrates the `~/.mira` files of clab-mira-rdma, which stays in production on its own engine; core's default home is distinct from `~/.mira` | `progress.json` keyed by lab id; `Map.Total` counts all labs |
+| F3 | Progress and curriculum map scoped per course, under core's own home (`$MIRA_LAB_HOME/courses/<id>/`); the global lab state (one active lab per docker context) is tagged with its course. Core never reads, rewrites or migrates the `~/.mira` files of clab-mira-rdma, which stays in production on its own engine; core's default home is distinct from `~/.mira` | `progress.json` keyed by lab id; `Map.Total` counts all labs |
 | F4 | Course manifest `course.yaml`: teacher instructions, `show` allowlist, VM profile, telemetry | `teacher/instructions.md` and `guard.go` allowlist are RDMA-only |
 | F5 | Pluggable telemetry: per-course exporters + dashboards; generic host exporter (CPU, mem, PSI, disk, net) | `topodash` and dashboards read `mira_port_*` from mira-swd |
 | F6 | Optional `faults:` in lab.yaml with params + seed persisted in `state.json` | No fault abstraction today; Resume replays on a fresh lab |
@@ -97,8 +97,8 @@ Rules:
 
 | Risk | Mitigation |
 |---|---|
-| Copy drifts from RDMA v1.1.1 behaviour | C0 is a pure copy; golden tests (topodash, telemetry) byte-identical; rdma-compat CLI diff |
-| Core-based course clobbers rdma learner state | Distinct default home and per-course state (F3); never touch rdma's `~/.mira`. Until C1, run core-based binaries with their own `MIRA_HOME` |
-| Core-based course pulls rdma's images | Course declares its image refs (`app.Course`, additive, C1); until then set `MIRA_HOST_IMAGE` / `MIRA_SWITCH_IMAGE` / `MIRA_IBSIM_IMAGE` |
+| Copy drifts from RDMA v1.1.1 behaviour | C0 is a pure copy; golden tests (topodash, telemetry) byte-identical; CLI diff against rdma at C0 (the harness was retired in C1) |
+| Core-based course clobbers rdma learner state | Core's home is `$MIRA_LAB_HOME` (default `~/.mira-lab`); it ignores `MIRA_HOME` and refuses rdma's `~/.mira` |
+| Core-based course pulls rdma's images | Core has no image defaults: an embedded course declares its refs (`app.Course.Images`), an installed one pins them in its topologies |
 | Course/core version drift | `core:` constraint in course.yaml checked by `mira course add` and `mira doctor` |
 | Tutor allowlist widened unsafely | Allowlist entries validated: no shell metacharacters (same rules as `guard.go`), no write commands |

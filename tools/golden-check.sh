@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Prove that every testdata file and fixture moved from clab-mira-rdma is byte-identical to its source.
+# Prove that every testdata file and fixture moved from clab-mira-rdma is byte-identical to its source, and that
+# labspec/testdata and internal/*/testdata hold nothing else.
 # Usage: tools/golden-check.sh <rdma-dir> <base-sha>   (runs on the host: git, cmp and find only)
 set -euo pipefail
 
@@ -13,12 +14,14 @@ base=$2
 cd "$(dirname "$0")/.."
 
 n=0
+checked=$'\n' # every core path that has been compared with its source
 check() { # <path in rdma at base> <path in core>
   if [ ! -f "$2" ] || ! git -C "$rdma" show "$base:$1" | cmp -s - "$2"; then
     echo "FAIL golden-check: $2"
     exit 1
   fi
   n=$((n + 1))
+  checked+="$2"$'\n'
 }
 
 # Topology fixtures (snapshots of rdma's labs/ and gui/, which are no longer next door).
@@ -54,5 +57,16 @@ while IFS= read -r src; do
     cli/internal/*/testdata/*) check "$src" "${src#cli/}" ;;
   esac
 done <<<"$files"
+
+# No file may sit in a copied testdata directory without a source; test data of core's own lives elsewhere.
+while IFS= read -r f; do
+  case $checked in
+    *$'\n'"$f"$'\n'*) ;;
+    *)
+      echo "FAIL golden-check: $f"
+      exit 1
+      ;;
+  esac
+done < <(find labspec/testdata internal/*/testdata ! -type d)
 
 echo "OK golden-check: $n files identical"

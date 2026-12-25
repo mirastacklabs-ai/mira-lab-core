@@ -30,7 +30,7 @@ GO_RUN           = $(DOCKER) run --rm --user $(UID_GID) -e HOME=/tmp -e GOPATH=/
                    -v mira-go:/go -v "$(CURDIR)":/w -w /w
 
 .DEFAULT_GOAL := help
-.PHONY: help lint lint-md lint-sh lint-actions go-test go-lint go-vet-darwin go-build spdx-check rdma-compat \
+.PHONY: help lint lint-md lint-sh lint-actions go-test go-lint go-vet-darwin go-build spdx-check \
         docs-ref docs-ref-check release-snapshot third-party-notices notices-check
 
 help: ## Show this help
@@ -92,11 +92,3 @@ release-snapshot: ## Dry-run the mira release into dist/, which must not exist (
 	$(DOCKER) run --rm --user $(UID_GID) -e HOME=/tmp -e GOPATH=/go -e GOCACHE=/go/cache -e GOFLAGS=-buildvcs=false \
 	  -e GOTOOLCHAIN=go$(GO_VERSION) \
 	  -v mira-go:/go -v "$(CURDIR)":/w -w /w $(GORELEASER_IMAGE) release --snapshot --skip=sign,publish
-
-# The clab-mira-rdma binary to compare against; see validation/rdma-compat/README.md.
-BASE_BIN         ?= .superpowers/rdma-base/cli/bin/mira-darwin-arm64
-
-rdma-compat: ## Local only: build core app with clab-mira-rdma labs at BASE and diff the CLI against the BASE binary (RDMA=<dir> BASE=<sha>)
-	@if [ -z "$(RDMA)" ] || [ -z "$(BASE)" ]; then echo "usage: make RDMA=<dir> BASE=<sha> rdma-compat"; exit 2; fi
-	DOCKER="$(DOCKER)" GO_IMAGE="$(GO_IMAGE)" validation/rdma-compat/build.sh "$(RDMA)" "$(BASE)" bin
-	validation/rdma-compat/cli-diff.sh "$(BASE_BIN)" bin/mira-compat-darwin-arm64
