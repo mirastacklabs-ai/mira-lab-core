@@ -7,16 +7,19 @@ package telemetry
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/runner"
 	"gopkg.in/yaml.v3"
 )
 
@@ -28,6 +31,15 @@ const (
 
 	// ScrapeInterval is the scrape interval of VictoriaMetrics (D68).
 	ScrapeInterval = "2s"
+
+	// HostNode is the node name of the generic host exporter sidecar.
+	HostNode = "mira-host-exporter"
+
+	// The exporter names a course may declare in telemetry.exporters.
+	exporterHost = "host"
+	exporterSwd  = "swd"
+
+	hostExporterRepo = "ghcr.io/mirastacklabs-ai/mira-host-exporter"
 
 	vmNode      = "vm"
 	grafanaNode = "grafana"
@@ -54,6 +66,24 @@ type Options struct {
 	Dashboards fs.FS     // fixed dashboard JSON files (*.json, at the FS root or below); may be nil
 	Generate   Generator // may be nil
 	PortSpeed  string    // simulated port speed in Mb/s; when set, the written dashboards use it instead of 1000
+	// Exporters are the course's telemetry.exporters. nil is the legacy path of v0.2.0: image-name targets and
+	// PortSpeed applied to the dashboards, as with "swd". "host" adds the HostNode sidecar.
+	Exporters []string
+	HostImage string // image of the HostNode sidecar
+}
+
+// LegacySwd reports whether exporters select the legacy targets and the Topology dashboard: nil or "swd".
+func LegacySwd(exporters []string) bool {
+	return exporters == nil || slices.Contains(exporters, exporterSwd)
+}
+
+// HostExporterImage is the host exporter image of this build: MIRA_HOST_EXPORTER_IMAGE if set, else the release tag
+// of version, else "latest".
+func HostExporterImage(version string, getenv func(string) string) string {
+	if v := getenv("MIRA_HOST_EXPORTER_IMAGE"); v != "" {
+		return v
+	}
+	return hostExporterRepo + ":" + cmp.Or(runner.ReleaseTag(version), "latest")
 }
 
 // Result tells the caller where Grafana will answer.
@@ -80,6 +110,10 @@ func Port(dockerContext string, getenv func(string) string) (int, error) {
 		return 13000, nil
 	case "colima-mira-amd64":
 		return 13001, nil
+	case "colima-mira-lab":
+		return 13010, nil
+	case "colima-mira-lab-amd64":
+		return 13011, nil
 	}
 	return 13002, nil
 }
@@ -97,16 +131,30 @@ func Inject(o Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	out, targets, err := AppendNodes(data, port)
+	swd, host := LegacySwd(o.Exporters), slices.Contains(o.Exporters, exporterHost)
+	extra := nodeOptions{}
+	if o.Exporters != nil {
+		extra.kind = "linux"
+	}
+	if host {
+		extra.hostImage = o.HostImage
+	}
+	out, targets, err := appendNodes(data, port, extra)
 	if err != nil {
 		return Result{}, fmt.Errorf("%s: %w", o.Topology, err)
 	}
 	var warnings []string
-	if len(targets) == 0 {
+	if !swd {
+		targets = nil
+	} else if len(targets) == 0 && !host {
 		warnings = append(warnings, "no mira-switch or mira-host nodes found in the topology; nothing will be scraped")
 	}
+	scrape := ScrapeConfig(o.Lab, targets)
+	if host {
+		scrape = append(scrape, scrapeJob(o.Lab, exporterHost, []Target{{HostNode, HostPort}})...)
+	}
 	files := map[string][]byte{
-		path.Join(rootDir, scrapeFile):                                 ScrapeConfig(o.Lab, targets),
+		path.Join(rootDir, scrapeFile):                                 scrape,
 		path.Join(rootDir, provisionDir, "datasources", "mira-vm.yml"): Datasource(o.Lab),
 		path.Join(rootDir, provisionDir, "dashboards", "mira.yml"):     DashboardProvider(),
 		// Grafana logs benign errors when these provisioning directories are missing.
@@ -122,7 +170,10 @@ func Inject(o Options) (Result, error) {
 			if err != nil {
 				return err
 			}
-			files[path.Join(rootDir, dashboardsDir, path.Base(p))] = WithPortSpeed(b, o.PortSpeed)
+			if swd {
+				b = WithPortSpeed(b, o.PortSpeed)
+			}
+			files[path.Join(rootDir, dashboardsDir, path.Base(p))] = b
 			return nil
 		})
 		if err != nil {
@@ -130,11 +181,11 @@ func Inject(o Options) (Result, error) {
 		}
 	}
 	if o.Generate != nil {
-		extra, err := o.Generate(out)
+		generated, err := o.Generate(out)
 		if err != nil {
 			return Result{}, fmt.Errorf("generate dashboards: %w", err)
 		}
-		for name, b := range extra {
+		for name, b := range generated {
 			if name != path.Base(name) || !strings.HasSuffix(name, ".json") {
 				return Result{}, fmt.Errorf("generated dashboard %q must be a plain *.json file name", name)
 			}
@@ -190,6 +241,16 @@ type Target struct {
 // AppendNodes returns the topology with the vm and grafana nodes appended to topology.nodes, and the scrape
 // targets found in it. Bind sources are relative to the topology file (containerlab resolves them).
 func AppendNodes(topo []byte, grafanaPort int) ([]byte, []Target, error) {
+	return appendNodes(topo, grafanaPort, nodeOptions{})
+}
+
+// nodeOptions is what a course with declared exporters adds to the appended nodes; the zero value is the legacy path.
+type nodeOptions struct {
+	kind      string // kind of the appended nodes; "" leaves it to topology.defaults
+	hostImage string // "" = no HostNode
+}
+
+func appendNodes(topo []byte, grafanaPort int, o nodeOptions) ([]byte, []Target, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(topo, &doc); err != nil {
 		return nil, nil, err
@@ -213,6 +274,9 @@ func AppendNodes(topo []byte, grafanaPort int) ([]byte, []Target, error) {
 		if name == vmNode || name == grafanaNode {
 			return nil, nil, fmt.Errorf("topology already has a node named %q", name)
 		}
+		if o.hostImage != "" && name == HostNode {
+			return nil, nil, fmt.Errorf("topology already has a node named %q", name)
+		}
 		image := resolveImage(nodes.Content[i+1], defaults, kinds, groups)
 		switch {
 		case strings.Contains(image, "mira-switch"):
@@ -221,6 +285,7 @@ func AppendNodes(topo []byte, grafanaPort int) ([]byte, []Target, error) {
 			targets = append(targets, Target{name, HostPort})
 		}
 	}
+	added := len(nodes.Content)
 	nodes.Content = append(nodes.Content,
 		scalar(vmNode), mustNode(map[string]any{
 			"image": VMImage,
@@ -248,6 +313,19 @@ func AppendNodes(topo []byte, grafanaPort int) ([]byte, []Target, error) {
 			"ports": []string{"127.0.0.1:" + strconv.Itoa(grafanaPort) + ":3000"},
 		}, "image", "env", "binds", "ports"),
 	)
+	if o.hostImage != "" {
+		// No ports: VictoriaMetrics reaches it over the lab network, and it is never published to the host.
+		nodes.Content = append(nodes.Content, scalar(HostNode), mustNode(map[string]any{
+			"image": o.hostImage,
+			"binds": []string{"/proc:/host/proc:ro", "/sys:/host/sys:ro"},
+		}, "image", "binds"))
+	}
+	if o.kind != "" {
+		// containerlab rejects a node without a kind, and a course topology need not set defaults.kind.
+		for i := added + 1; i < len(nodes.Content); i += 2 {
+			nodes.Content[i].Content = append([]*yaml.Node{scalar("kind"), scalar(o.kind)}, nodes.Content[i].Content...)
+		}
+	}
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
@@ -308,14 +386,21 @@ func ScrapeConfig(lab string, targets []Target) []byte {
 				ts = append(ts, t)
 			}
 		}
-		if len(ts) == 0 {
-			continue
-		}
-		b.WriteString("  - job_name: " + job.name + "\n    static_configs:\n")
-		for _, t := range ts {
-			fmt.Fprintf(&b, "      - targets: [\"%s:%d\"]\n        labels: {node: \"%s\", lab: \"%s\"}\n",
-				containerName(lab, t.Node), t.Port, t.Node, lab)
-		}
+		b.Write(scrapeJob(lab, job.name, ts))
+	}
+	return []byte(b.String())
+}
+
+// scrapeJob renders one job of scrape_configs; nil without targets.
+func scrapeJob(lab, job string, targets []Target) []byte {
+	if len(targets) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("  - job_name: " + job + "\n    static_configs:\n")
+	for _, t := range targets {
+		fmt.Fprintf(&b, "      - targets: [\"%s:%d\"]\n        labels: {node: \"%s\", lab: \"%s\"}\n",
+			containerName(lab, t.Node), t.Port, t.Node, lab)
 	}
 	return []byte(b.String())
 }

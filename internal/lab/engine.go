@@ -78,6 +78,8 @@ type TelemetryConfig struct {
 	Dashboards fs.FS               // embedded dashboard JSON files; may be nil
 	Generate   telemetry.Generator // extra generated dashboards (the Topology dashboard); may be nil
 	Getenv     func(string) string
+	Exporters  []string                                    // the course's telemetry.exporters; nil = legacy telemetry
+	HostImage  string                                      // image of the host exporter sidecar
 	Health     func(ctx context.Context, url string) error // default: GET <url>/api/health must return 200
 }
 
@@ -112,7 +114,7 @@ func (e *Engine) inject(l *labspec.Lab, name, dir string) (telemetry.Result, err
 	}
 	speed := runner.PortSpeed(e.Context, getenv)
 	gen := e.Telemetry.Generate
-	if gen == nil {
+	if gen == nil && telemetry.LegacySwd(e.Telemetry.Exporters) {
 		gen = func(topo []byte) (map[string][]byte, error) {
 			mbps, err := strconv.Atoi(speed)
 			if err != nil {
@@ -130,7 +132,8 @@ func (e *Engine) inject(l *labspec.Lab, name, dir string) (telemetry.Result, err
 		}
 	}
 	return telemetry.Inject(telemetry.Options{Dir: dir, Topology: l.Topology, Lab: name, Context: e.Context,
-		Getenv: e.Telemetry.Getenv, Dashboards: e.Telemetry.Dashboards, Generate: gen, PortSpeed: speed})
+		Getenv: e.Telemetry.Getenv, Dashboards: e.Telemetry.Dashboards, Generate: gen, PortSpeed: speed,
+		Exporters: e.Telemetry.Exporters, HostImage: e.Telemetry.HostImage})
 }
 
 // announceGrafana polls Grafana for up to a minute and prints its URL, or a warning. It never fails the start.

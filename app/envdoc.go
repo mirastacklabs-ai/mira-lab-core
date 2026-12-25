@@ -28,6 +28,7 @@ var envVars = []envVar{
 	{"MIRA_DCQCN_TIME_SCALE", "`4`; `32` on `colima-mira-amd64`", "DCQCN time scale of the simulation."},
 	{"MIRA_DCQCN_STALL_MS", "`0`; `185` on `colima-mira-amd64`", "ACK stall allowance in ms for the DCQCN minimum rate."},
 	{"MIRA_GRAFANA_PORT", "per docker context", "Host port of the lab's Grafana."},
+	{"MIRA_HOST_EXPORTER_IMAGE", "the release's `mira-host-exporter`, else `:latest`", "Image of the host exporter of courses that declare `exporters: [host]`."},
 	{"NO_COLOR", "unset", "Any value turns colored output off."},
 	{"any key of the course's `images`", "the course's image ref", "Overrides that image for containerlab."},
 }

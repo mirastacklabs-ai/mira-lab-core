@@ -10,6 +10,7 @@ import (
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/course"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/runner"
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/telemetry"
 	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
 
@@ -24,10 +25,11 @@ func newEngine(o Options, c *catalog.Course, st streams, dockerContext string, c
 	var labs []*labspec.Lab
 	var progress *course.File
 	var images map[string]string // an installed course pins its refs in its topology files
-	telemetry := lab.TelemetryConfig{Getenv: os.Getenv}
+	tel := lab.TelemetryConfig{Getenv: os.Getenv,
+		HostImage: telemetry.HostExporterImage(o.Build.withDefaults().Version, os.Getenv)}
 	var fresh func() ([]*labspec.Lab, error)
 	if c != nil {
-		id, labs, telemetry.Dashboards = c.ID, c.Labs, c.Dashboards
+		id, labs, tel.Dashboards, tel.Exporters = c.ID, c.Labs, c.Dashboards, c.Exporters
 		progress = &course.File{Path: layout.Progress(c.ID)}
 		if c.Embedded {
 			images = o.Course.Images
@@ -50,7 +52,7 @@ func newEngine(o Options, c *catalog.Course, st streams, dockerContext string, c
 		TimeScale: runner.TimeScale(ctx, os.Getenv), StallMs: runner.StallMs(ctx, os.Getenv)}
 	return &lab.Engine{
 		Labs: labs, Course: id, Fresh: fresh, Exec: d, Clab: d, Store: lab.Store{Path: layout.State()}, Progress: progress,
-		Home: layout.Root, Context: ctx, Telemetry: telemetry, Out: st.out, Err: st.err, Color: color,
+		Home: layout.Root, Context: ctx, Telemetry: tel, Out: st.out, Err: st.err, Color: color,
 		Now: time.Now, Sleep: time.Sleep, Rand: randSuffix, Confirm: st.confirm,
 	}, nil
 }

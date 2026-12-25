@@ -5,11 +5,14 @@ package lab
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
 
 func telemetryHarness(t *testing.T, enabled bool) (*harness, *[]string) {
@@ -181,5 +184,66 @@ func TestStartLabOptsOutOfTelemetry(t *testing.T) {
 	st, _ := h.e.Store.Load()
 	if a := st.Active["colima-mira"]; a.Telemetry || a.GrafanaURL != "" {
 		t.Fatalf("state %+v", a)
+	}
+}
+
+// courseHarness is telemetryHarness over the labs of a test course.
+func courseHarness(t *testing.T, id string, exporters []string) *harness {
+	t.Helper()
+	h, _ := telemetryHarness(t, true)
+	ls, err := labspec.LoadCourse(os.DirFS("../../testdata/courses/"+id+"/labs"), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.e.Labs, h.e.Course = ls, id
+	h.e.Telemetry.Exporters, h.e.Telemetry.HostImage = exporters, "r/x:1"
+	return h
+}
+
+func TestStartHostOnlyInjectsExporter(t *testing.T) {
+	h := courseHarness(t, "hostonly", []string{"host"})
+	if err := h.e.Start(context.Background(), "m1-observe", ""); err != nil {
+		t.Fatal(err)
+	}
+	topo := h.clab.topos[0]
+	if !hasTelemetryNodes(topo) || !strings.Contains(topo, "\n    mira-host-exporter:\n") || !strings.Contains(topo, "image: r/x:1") {
+		t.Fatalf("topology lacks the exporter:\n%s\n%s", topo, h.out.String())
+	}
+	st, _ := h.e.Store.Load()
+	dir := h.e.activeDir(st.Active["colima-mira"])
+	if _, err := os.Stat(filepath.Join(dir, "telemetry/grafana/dashboards/topology.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("topology dashboard without swd: %v", err)
+	}
+}
+
+func TestStartSwdKeepsTopologyDashboard(t *testing.T) {
+	for _, exporters := range [][]string{nil, {"host", "swd"}} {
+		h := courseHarness(t, "hostonly", exporters)
+		if err := h.e.Start(context.Background(), "m1-observe", ""); err != nil {
+			t.Fatal(err)
+		}
+		st, _ := h.e.Store.Load()
+		dir := h.e.activeDir(st.Active["colima-mira"])
+		if _, err := os.Stat(filepath.Join(dir, "telemetry/grafana/dashboards/topology.json")); err != nil {
+			t.Errorf("%v: %v\n%s", exporters, err, h.out.String())
+		}
+		if got := strings.Contains(h.clab.topos[0], "mira-host-exporter"); got != (exporters != nil) {
+			t.Errorf("%v: exporter node %v", exporters, got)
+		}
+	}
+}
+
+func TestStartV020TopologyUnchanged(t *testing.T) {
+	h := courseHarness(t, "v020", nil)
+	if err := h.e.Start(context.Background(), "m1-hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile("../../testdata/courses/v020/labs/m1-hello/m1-hello.clab.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Extraction only renames the lab; telemetry: false means nothing else is touched.
+	if h.clab.topos[0] != strings.Replace(string(src), "name: m1-hello", "name: mira-v020-m1-hello", 1) {
+		t.Fatalf("topology changed:\n%s", h.clab.topos[0])
 	}
 }
