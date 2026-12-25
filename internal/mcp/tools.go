@@ -18,6 +18,9 @@ import (
 // ErrDemoNotAsked is the tool error of demo_fix without learner_asked.
 const errDemoNotAsked = "demonstrations run only when the learner asks; ask them first"
 
+const twoSteps = "Two steps: the first call returns a notice and a token and changes nothing; write the notice to the " +
+	"learner, then call again with confirm."
+
 type noInput struct{}
 
 type labInfoInput struct {
@@ -45,14 +48,16 @@ type metricsInput struct {
 }
 
 type applyInput struct {
-	Node string `json:"node" jsonschema:"lab node name"`
-	Cmd  string `json:"cmd" jsonschema:"shell command to run on the node (a demonstration; marks the task assisted)"`
-	Task string `json:"task,omitempty" jsonschema:"task being demonstrated; default: the course's current task"`
+	Node    string `json:"node" jsonschema:"lab node name"`
+	Cmd     string `json:"cmd" jsonschema:"shell command to run on the node (a demonstration; marks the task assisted)"`
+	Task    string `json:"task,omitempty" jsonschema:"task being demonstrated; default: the course's current task"`
+	Confirm string `json:"confirm,omitempty" jsonschema:"the token from this tool's notice; leave empty to get the notice"`
 }
 
 type demoInput struct {
 	Task         string `json:"task" jsonschema:"task id whose solution steps to run"`
 	LearnerAsked bool   `json:"learner_asked,omitempty" jsonschema:"true only if the learner explicitly asked for a demonstration"`
+	Confirm      string `json:"confirm,omitempty" jsonschema:"the token from this tool's notice; leave empty to get the notice"`
 }
 
 type startInput struct {
@@ -151,13 +156,17 @@ func (t *tutor) addTools(s *mcp.Server) {
 	b := t.b
 	mcp.AddTool(s, &mcp.Tool{Name: "course_status", Annotations: ann(true, false, false),
 		Description: "Course progress: every lab with its status, hints used and assisted checks, plus the active lab and " +
-			"current task. Call this first in a session to orient the learner."},
+			"current task. Its result carries the session rules (core_rules, and course_rules when the course has them): " +
+			"call it first in every session and follow them."},
 		func(_ context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, any, error) {
 			m, err := b.Course()
 			if err != nil {
 				return nil, nil, fail(err)
 			}
-			out := map[string]any{"course": m}
+			out := map[string]any{"course": m, "core_rules": instructions()}
+			if t.rules != "" {
+				out["course_rules"] = t.rules
+			}
 			if d, err := b.StatusDoc(); err == nil {
 				out["active_lab"] = d
 			}
@@ -242,9 +251,26 @@ func (t *tutor) addTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{Name: "apply", Annotations: ann(false, true, false),
 		Description: "DEMONSTRATION. Run one command on a lab node. It changes the lab and marks the task you name in " +
 			"task and the course's current task as assisted: their checks stop counting as learner passes and all their " +
-			"hints count as revealed. The result names every marked task (assisted: t1, t2). Use only when the learner asks you to do it; say what " +
-			"will change first."},
+			"hints count as revealed. The result names every marked task (assisted: t1, t2). Use only when the learner asks you to do it. " +
+			twoSteps},
 		func(ctx context.Context, req *mcp.CallToolRequest, in applyInput) (*mcp.CallToolResult, any, error) {
+			if in.Confirm == "" {
+				if err := t.checkNode(in.Node); err != nil {
+					return nil, nil, err
+				}
+			}
+			d, err := b.StatusDoc()
+			if err != nil {
+				return nil, nil, fail(err)
+			}
+			tasks := applyTasks(in.Task, d.CurrentTask)
+			p := pending{tool: "apply", node: in.Node, cmd: in.Cmd, task: strings.Join(tasks, ", ")}
+			if in.Confirm == "" {
+				return t.announce(p, applyNotice(in.Node, in.Cmd, tasks))
+			}
+			if err := t.confirmed(in.Confirm, p); err != nil {
+				return nil, nil, err
+			}
 			out, exit, err := b.Apply(withProgress(ctx, req), in.Node, in.Cmd, in.Task)
 			if err != nil {
 				return nil, nil, fail(err)
@@ -257,12 +283,27 @@ func (t *tutor) addTools(s *mcp.Server) {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "demo_fix", Annotations: ann(false, true, false),
 		Description: "DEMONSTRATION. Run the solution steps of one task. Marks the task assisted and reveals all its hints. " +
-			"Requires learner_asked=true, which you may set only if the learner explicitly asked for it."},
+			"Requires learner_asked=true, which you may set only if the learner explicitly asked for it. " + twoSteps},
 		func(ctx context.Context, req *mcp.CallToolRequest, in demoInput) (*mcp.CallToolResult, any, error) {
 			if !in.LearnerAsked {
 				return nil, nil, errors.New(errDemoNotAsked)
 			}
-			out, err := b.DemoFix(withProgress(ctx, req), in.Task)
+			task := in.Task
+			if task == "" {
+				d, err := b.StatusDoc()
+				if err != nil {
+					return nil, nil, fail(err)
+				}
+				task = d.CurrentTask
+			}
+			p := pending{tool: "demo_fix", task: task}
+			if in.Confirm == "" {
+				return t.announce(p, demoNotice(task))
+			}
+			if err := t.confirmed(in.Confirm, p); err != nil {
+				return nil, nil, err
+			}
+			out, err := b.DemoFix(withProgress(ctx, req), task)
 			return opResult(out, err)
 		})
 

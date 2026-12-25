@@ -84,7 +84,7 @@ declares `core: ">=0.2.0"` and leaves all four out.
 
 | Key | Meaning |
 |---|---|
-| `teacher` | Domain notes for the tutor: UTF-8 Markdown, at most 64 KiB. Core supplies the teaching method. |
+| `teacher` | Session rules and domain notes for the tutor: UTF-8 Markdown, at most 64 KiB. The tutor gets them from `course_status`; they may be stricter than core's rules, never looser. |
 | `show_allowlist` | What the tutor's `show` tool may run, see below. At most 64 entries of 256 bytes. |
 | `vm` | `profile: default`, `memory_gib` (2 to 64), `swap_gib` (0 to 16), `modules` (kernel modules). |
 | `telemetry.exporters` | `host` (the generic host exporter below), `swd` (the image-name targets and Topology dashboard of v0.2.0), or both. Required when `telemetry` is given. |

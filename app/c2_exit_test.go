@@ -80,7 +80,7 @@ func TestHostOnlyCourse(t *testing.T) {
 
 	send := mcpSession(t, Options{}, "--context", "ctx1", "--course", "hostonly")
 	title, ins, _ := strings.Cut(serverTitle(t, send(mcpInit)), "\n")
-	if title != "Mira Host Only Test Course tutor" || !strings.Contains(ins, "## This course: Host Only Test Course") {
+	if title != "Mira Host Only Test Course tutor" || !strings.HasSuffix(ins, coursePointerEnd) {
 		t.Errorf("title %q instructions %q", title, ins)
 	}
 	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
