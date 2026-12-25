@@ -33,11 +33,12 @@ func TestRegistryRefuses(t *testing.T) {
 		"cat /proc/kcore", "cat /proc/kmsg", "cat /proc/kallsyms", "cat /proc/1/environ", "cat /proc/1/root/etc/shadow",
 		"cat /proc/1/task/1/environ", "cat /proc/../etc/shadow", "cat /proc//loadavg", "cat /proc/*", "cat /proc/x/status",
 		"cat /root/results/../x", "cat /root/results/..", "cat /root/results/.", "cat /root/results/a/b", "cat /etc/shadow",
-		"cat /sys/fs/cgroup/../../etc/x", "cat /sys/fs/cgroup/cpu.stat", "cat /sys/fs/cgroup/a/b/c/d/e/cpu.stat",
+		"cat /sys/fs/cgroup/../../etc/x", "cat /sys/fs/cgroup/", "cat /sys/fs/cgroup/cgroup.kill", "cat /sys/fs/cgroup//cpu.stat", "cat /sys/fs/cgroup/a/b/c/d/e/cpu.stat",
 		"cat /sys/fs/cgroup/./cpu.stat", "cat /sys/fs/cgroup/lab/cgroup.kill", "cat /sys/fs/cgroup//lab/cpu.stat",
 		"cat", "cat /proc/stat /proc/stat /proc/stat /proc/stat /proc/stat", "cat -v /proc/stat",
 		"ps -- -e", "ps -", "ps aux", "ps --ppid=1", "ps -o", "ps -o -e", "ps -p x", "ps -p 1234567", "ps -ofile",
-		"ps --output=x", "top", "top -n1", "top -b -n 4", "top -b -n4", "top -b x", "top -b -d 1", "uptime -p",
+		"ps --output=x", "top", "top -n1", "top -b", "top -b -n 3", "top -b -H", "vmstat 1", "pidstat 1", "mpstat 5",
+		"iostat 1", "pidstat -u 1", "vmstat 1 6", "iostat 6 1", "top -b -n 4", "top -b -n4", "top -b -n1 x", "top -b -n1 -d 1", "uptime -p",
 		"free -s 1", "mpstat 6 1", "mpstat 1 1 1", "pidstat -p 1,x", "pidstat -e", "vmstat -S g", "iostat -o JSON",
 		"ls -R", "ls /etc", "ls /root/results/../..", "ls /root/results /root/results /root/results", "pstree root",
 		"pstree 1 2", "ps é", "cat /root/results/é", "ps \x7f", "ps \x01", "",
@@ -68,7 +69,8 @@ func TestRegistryAdmits(t *testing.T) {
 	l := ceiling(t)
 	for _, cmd := range []string{
 		"ps", "ps -ef", "ps -eo pid,ppid,stat,cmd", "ps -e -L -T -H -f -A --forest", "ps -p 1 --ppid 2 --sort %cpu",
-		"pstree", "pstree -p 1", "pstree -a -s -u -T", "top -b -n1", "top -b -n 3 -H -p 1", "uptime", "free -m -h -k -w",
+		"pstree", "pstree -p 1", "pstree -a -s -u -T", "top -b -n1", "top -b -n3", "top -b -n2 -H -p 1", "vmstat", "iostat -x", "pidstat", "mpstat",
+		"cat /sys/fs/cgroup/cpu.stat", "cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/cgroup.procs", "uptime", "free -m -h -k -w",
 		"mpstat -P ALL 1 1", "mpstat -u 5 5", "pidstat -u 1 3", "pidstat -r -d -w -t -h -p 1,2,3", "pidstat -p ALL",
 		"vmstat -w -S M 1 2", "iostat -x -z -k -m 1 1", "cat /proc/loadavg /proc/1/status", "cat /proc/self/cgroup",
 		"cat /proc/pressure/io", "cat /proc/schedstat /proc/interrupts /proc/softirqs /proc/vmstat",
@@ -103,7 +105,7 @@ func TestCourseNarrows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for cmd, want := range map[string]bool{
-		"top -b -n1": true, "top -b -n1 -H": false, "top -b": false, "top -H -b": true, "top -H": false,
+		"top -b -n1": true, "top -b -n1 -H": false, "top -b": false, "top -H -b -n1": true, "top -H -b": false, "top -H": false,
 		"ps -o pid": true, "ps -o pid -e": true, "ps -e -o pid": false, "ps": false, "ps -o": false,
 		"pstree -p": true, "pstree -p 1": true, "pstree": false,
 		"cat /proc/uptime": true, "cat /proc/loadavg": false, "cat /proc/uptime /proc/uptime": false,

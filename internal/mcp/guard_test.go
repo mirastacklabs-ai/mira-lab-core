@@ -93,6 +93,9 @@ func TestParseReadOnly(t *testing.T) {
 
 func TestParseReadOnlyNamesThePatterns(t *testing.T) {
 	_, err := ParseReadOnly("rm x", courseList(t))
+	if err == nil || !strings.HasSuffix(err.Error(), "; no pipes, redirects, quotes or shell syntax") {
+		t.Errorf("error %v lacks the shell hint", err)
+	}
 	for _, p := range append(hostOnly, "cat /root/results/*") {
 		if err == nil || !strings.Contains(err.Error(), "`"+p+"`") {
 			t.Errorf("error %v lacks %q", err, p)

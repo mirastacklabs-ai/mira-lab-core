@@ -131,7 +131,6 @@ C0 copied these unchanged. Each becomes pluggable in the milestone shown ([conce
 
 | RDMA default in core | Owning milestone |
 |---|---|
-| Tutor instructions (`internal/mcp/teacher/`), the guard allowlist and the MCP server title | C2 / F4 |
 | Topology dashboards (`topodash`), telemetry scrape of `swd`, host exporter RDMA counters | C2 / F5 |
 | Port speed, DCQCN and Grafana port variables; the `colima-mira` default context | C2 / F4 (VM profiles) |
 | `vm/colima` lab VM setup (not copied yet); kernel module checks in `doctor` | C2 / F4 |

@@ -190,13 +190,36 @@ func serverTitle(t *testing.T, line []byte) string {
 
 func TestMCPServesCourseTutor(t *testing.T) {
 	installCopy(t, "alpha", "hostonly")
-	got := serverTitle(t, mcpSession(t, Options{}, "--context", "ctx1", "--course", "hostonly")(mcpInit))
+	send := mcpSession(t, Options{}, "--context", "ctx1", "--course", "hostonly")
+	got := serverTitle(t, send(mcpInit))
 	title, ins, _ := strings.Cut(got, "\n")
 	if title != "Mira Host Only Test Course tutor" {
 		t.Errorf("title %q", title)
 	}
-	if !strings.Contains(ins, "## This course: Host Only Test Course\n\n# Scheduler notes") {
+	_, text, ok := strings.Cut(ins, "\n\n## This course: Host Only Test Course\n\n")
+	if !ok || !strings.Contains(text, "say-so.\n\n# Scheduler notes") {
 		t.Errorf("instructions lack the course's teacher text: %q", ins)
+	}
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	var resp struct {
+		Result struct {
+			Tools []struct{ Name, Description string }
+		}
+	}
+	line := send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if err := json.Unmarshal(line, &resp); err != nil {
+		t.Fatalf("bad frame %q: %v", line, err)
+	}
+	desc := ""
+	for _, tl := range resp.Result.Tools {
+		if tl.Name == "show" {
+			desc = tl.Description
+		}
+	}
+	for _, p := range []string{"ps", "pstree", "top -b -n1", "cat /proc/*", "uptime", "pidstat", "mpstat"} {
+		if !strings.Contains(desc, "`"+p+"`") {
+			t.Errorf("show description lacks %q: %q", p, desc)
+		}
 	}
 }
 

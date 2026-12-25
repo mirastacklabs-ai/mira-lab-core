@@ -35,6 +35,8 @@ type Spec struct {
 	MinPos   int
 	MaxPos   int
 	Required []string // flags that must be given
+	OneOf    []string // one of these flags must be given
+	Paired   bool     // positionals are none or all MaxPos of them: an interval never comes without its count
 }
 
 func bare(flags ...string) map[string]ArgKind {
@@ -56,15 +58,15 @@ var registry = map[string]Spec{
 	"ps": {Flags: with(with(with(with(with(bare("-e", "-f", "-ef", "-A", "-L", "-T", "-H", "--forest"),
 		"-o", Word), "-eo", Word), "-p", Int), "--ppid", Int), "--sort", Word)},
 	"pstree": {Flags: bare("-p", "-a", "-s", "-u", "-T"), Pos: Int, MaxPos: 1},
-	// Batch mode only; -n1 to -n3 are the bundled forms of -n.
+	// Batch mode with a count only, so that it ends; -n1 to -n3 are the bundled forms of -n.
 	"top": {Flags: with(with(bare("-b", "-H", "-n1", "-n2", "-n3"), "-n", IntMax3), "-p", Int),
-		Required: []string{"-b"}},
+		Required: []string{"-b"}, OneOf: []string{"-n1", "-n2", "-n3"}},
 	"uptime":  {},
 	"free":    {Flags: bare("-m", "-h", "-k", "-w")},
-	"mpstat":  {Flags: with(bare("-u"), "-P", Word), Pos: IntMax5, MaxPos: 2},
-	"pidstat": {Flags: with(bare("-u", "-r", "-d", "-w", "-t", "-h"), "-p", PIDList), Pos: IntMax5, MaxPos: 2},
-	"vmstat":  {Flags: with(bare("-w"), "-S", Unit), Pos: IntMax5, MaxPos: 2},
-	"iostat":  {Flags: bare("-x", "-z", "-k", "-m"), Pos: IntMax5, MaxPos: 2},
+	"mpstat":  {Flags: with(bare("-u"), "-P", Word), Pos: IntMax5, MaxPos: 2, Paired: true},
+	"pidstat": {Flags: with(bare("-u", "-r", "-d", "-w", "-t", "-h"), "-p", PIDList), Pos: IntMax5, MaxPos: 2, Paired: true},
+	"vmstat":  {Flags: with(bare("-w"), "-S", Unit), Pos: IntMax5, MaxPos: 2, Paired: true},
+	"iostat":  {Flags: bare("-x", "-z", "-k", "-m"), Pos: IntMax5, MaxPos: 2, Paired: true},
 	"cat":     {Pos: CatFile, MinPos: 1, MaxPos: 4},
 	"ls":      {Flags: bare("-l", "-a", "-la"), Pos: LsPath, MaxPos: 2},
 }
@@ -90,7 +92,7 @@ var cgroupFiles = []string{
 const (
 	cgroupRoot  = "/sys/fs/cgroup/"
 	resultsRoot = "/root/results"
-	maxCgroups  = 4 // segments between the cgroup root and the file
+	maxCgroups  = 4 // most segments between the cgroup root and the file
 )
 
 // admits reports whether arg is of kind k.
@@ -131,7 +133,7 @@ func procFile(p string) bool {
 	}
 	rest, ok := strings.CutPrefix(p, cgroupRoot)
 	parts := strings.Split(rest, "/")
-	if !ok || len(parts) < 2 || len(parts) > maxCgroups+1 || !slices.Contains(cgroupFiles, parts[len(parts)-1]) {
+	if !ok || len(parts) > maxCgroups+1 || !slices.Contains(cgroupFiles, parts[len(parts)-1]) {
 		return false
 	}
 	return !slices.ContainsFunc(parts[:len(parts)-1], func(s string) bool { return !plainName(s) })
@@ -164,5 +166,8 @@ func (s Spec) admits(args []string) bool {
 			return false
 		}
 	}
-	return pos >= s.MinPos && !slices.ContainsFunc(s.Required, func(f string) bool { return !slices.Contains(flags, f) })
+	given := func(f string) bool { return slices.Contains(flags, f) }
+	return pos >= s.MinPos && (!s.Paired || pos == 0 || pos == s.MaxPos) &&
+		(len(s.OneOf) == 0 || slices.ContainsFunc(s.OneOf, given)) &&
+		!slices.ContainsFunc(s.Required, func(f string) bool { return !given(f) })
 }

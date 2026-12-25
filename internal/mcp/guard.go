@@ -21,7 +21,7 @@ func ParseReadOnly(cmd string, l allowlist.List) ([]string, error) {
 	if argv := strings.Fields(cmd); safeChars(cmd) && l.Match(argv) {
 		return argv, nil
 	}
-	return nil, fmt.Errorf("%w; allowed: %s", ErrNotReadOnly, patternList(l))
+	return nil, fmt.Errorf("%w; allowed: %s; no pipes, redirects, quotes or shell syntax", ErrNotReadOnly, patternList(l))
 }
 
 // withBuiltin is what a tutor with the course patterns l may run. It never changes l.
