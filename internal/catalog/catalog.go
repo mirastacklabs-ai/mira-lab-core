@@ -62,7 +62,8 @@ func Open(l Layout, emb *Embedded) (*Catalog, error) {
 	}
 	for _, e := range entries {
 		id := e.Name()
-		if !e.IsDir() || strings.HasPrefix(id, ".") || id == embeddedDir || (emb != nil && id == emb.ID) {
+		// Only course ids: this leaves out staging directories and _embedded, the embedded course's progress.
+		if !e.IsDir() || labspec.ValidCourseID(id) != nil || (emb != nil && id == emb.ID) {
 			continue
 		}
 		if _, err := os.Lstat(l.Content(id)); errors.Is(err, fs.ErrNotExist) {
@@ -153,14 +154,25 @@ func (c *Catalog) Get(id string) (*Course, error) {
 	return nil, fmt.Errorf("unknown course %q (installed: %s)", id, installed)
 }
 
-// Current returns the course named by the current file, else the embedded course, else the only usable course.
-func (c *Catalog) Current() (*Course, error) {
+// selected returns the course named by the current file, nil if there is none. A broken one is an error: falling back
+// would silently act on another course.
+func (c *Catalog) selected() (*Course, error) {
 	data, err := os.ReadFile(c.Layout.Current())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if co := c.find(strings.TrimSpace(string(data))); co != nil && co.Err == nil {
-		return co, nil
+	co := c.find(strings.TrimSpace(string(data)))
+	if co != nil && co.Err != nil {
+		return nil, fmt.Errorf("current course %s is broken: %w; reinstall it with mira course add, or name the lab as <course>/<lab>", co.ID, co.Err)
+	}
+	return co, nil
+}
+
+// Current returns the course named by the current file, else the embedded course, else the only usable course. A
+// current file naming a broken course is an error.
+func (c *Catalog) Current() (*Course, error) {
+	if co, err := c.selected(); err != nil || co != nil {
+		return co, err
 	}
 	var usable []*Course
 	for _, co := range c.Courses {

@@ -61,6 +61,25 @@ func TestParseSource(t *testing.T) {
 	}
 }
 
+func TestErrorsHideTokens(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	get := HTTPSGet(srv.Client())
+	raw := strings.Replace(srv.URL, "https://", "https://user:secret@", 1) + "/c.tar.gz?token=secret#secret"
+	check := func(what string, err error) {
+		t.Helper()
+		if err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: err = %v", what, err)
+		}
+	}
+	_, err := get(context.Background(), raw)
+	check("404", err)
+	srv.Close()
+	_, err = get(context.Background(), raw)
+	check("no server", err)
+	_, err = get(context.Background(), "http://h/c?token=secret#secret")
+	check("plain http", err)
+}
+
 func TestHTTPSGet(t *testing.T) {
 	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "plain") }))
 	defer plain.Close()

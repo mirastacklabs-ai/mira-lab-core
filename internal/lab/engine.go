@@ -178,6 +178,12 @@ func ResolveHome(getenv func(string) string, goos string) (string, error) {
 	return home, nil
 }
 
+// InRdmaHome reports whether the absolute path is ~/.mira of the user whose home is user, or lies under it, by the
+// rules of ResolveHome. Core never reads that directory.
+func InRdmaHome(path, user, goos string) bool {
+	return inRdmaHome(filepath.Clean(path), filepath.Join(user, ".mira"), goos)
+}
+
 // inRdmaHome reports whether home is rdma or lies under it. The path text covers an rdma home that does not exist
 // yet (ignoring case on darwin); file identity of home's existing ancestors covers symlinks and other aliases.
 func inRdmaHome(home, rdma, goos string) bool {

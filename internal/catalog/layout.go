@@ -6,9 +6,6 @@ package catalog
 
 import "path/filepath"
 
-// embeddedDir is the directory under courses/ reserved for the embedded course's progress. It is never a course.
-const embeddedDir = "_embedded"
-
 // Layout names the files below core's home ($MIRA_LAB_HOME).
 type Layout struct{ Root string }
 

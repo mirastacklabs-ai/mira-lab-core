@@ -97,6 +97,10 @@ func copyDir(ctx context.Context, src string, dst *os.Root, maxBytes int64) erro
 		return err
 	}
 	defer func() { _ = root.Close() }()
+	// Before walking anything: a directory without a manifest is no course, and may hold anything.
+	if fi, err := root.Lstat("course.yaml"); err != nil || !fi.Mode().IsRegular() {
+		return errors.Join(fmt.Errorf("%s is not a course: it needs a course.yaml file", src), err)
+	}
 	b := newBudget(maxBytes)
 	for _, top := range allowed {
 		switch fi, err := root.Lstat(top); {
@@ -141,16 +145,17 @@ func copyDir(ctx context.Context, src string, dst *os.Root, maxBytes int64) erro
 	return nil
 }
 
-// cleanName refuses absolute paths and any "..", then cleans name.
+// cleanName refuses absolute paths, any "..", and the characters '\', ':' and NUL, then cleans name.
 func cleanName(name string) (string, error) {
-	if name == "" || strings.HasPrefix(name, "/") || slices.Contains(strings.Split(name, "/"), "..") {
+	if name == "" || strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\:\x00") ||
+		slices.Contains(strings.Split(name, "/"), "..") {
 		return "", fmt.Errorf("unsafe path %q in the archive", name)
 	}
 	return path.Clean(name), nil
 }
 
 // walkTar calls fn for every entry of the .tar.gz file, with its cleaned name. Anything that is not a regular file or
-// a directory, and any unsafe path, is an error.
+// a directory, any unsafe path and more than maxEntries entries (global headers included) is an error.
 func walkTar(ctx context.Context, file string, maxBytes int64, fn func(name string, h *tar.Header, r io.Reader) error) error {
 	f, err := os.Open(file)
 	if err != nil {
@@ -162,6 +167,7 @@ func walkTar(ctx context.Context, file string, maxBytes int64, fn func(name stri
 		return fmt.Errorf("not a .tar.gz: %w", err)
 	}
 	tr := tar.NewReader(newCapReader(gz, archiveLimit(maxBytes)))
+	count := newBudget(maxBytes)
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -172,6 +178,9 @@ func walkTar(ctx context.Context, file string, maxBytes int64, fn func(name stri
 		}
 		if err != nil {
 			return fmt.Errorf("reading the archive: %w", err)
+		}
+		if err := count.entry(); err != nil {
+			return err
 		}
 		if h.Typeflag == tar.TypeXGlobalHeader {
 			continue // git archive (GitHub tarballs) writes one; it is no file
@@ -205,9 +214,6 @@ func extractTar(ctx context.Context, file string, dst *os.Root, maxBytes int64) 
 		top, _, nested := strings.Cut(name, "/")
 		tops[top] = tops[top] || nested || h.Typeflag == tar.TypeDir
 		manifest = manifest || name == "course.yaml"
-		if err := b.entry(); err != nil {
-			return err
-		}
 		if h.Typeflag == tar.TypeReg {
 			return b.take(h.Size)
 		}

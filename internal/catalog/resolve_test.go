@@ -76,6 +76,29 @@ func TestResolvePrefersCurrent(t *testing.T) {
 	}
 }
 
+// A broken current course is reported: a bare name must not quietly start another course's lab.
+func TestResolveCurrentBroken(t *testing.T) {
+	l := home(t, "alpha", "badmatch")
+	write(t, l.Current(), "badmatch\n")
+	c := open(t, l, embeddedFix(t))
+	broken := c.find("badmatch").Err
+	if broken == nil {
+		t.Fatal("badmatch loads")
+	}
+	want := "current course badmatch is broken: " + broken.Error() + "; reinstall it with mira course add, or name the lab as <course>/<lab>"
+	for _, name := range []string{"m1", "m1-hello", "m9"} {
+		if _, _, err := c.Resolve(name); err == nil || err.Error() != want {
+			t.Errorf("%s: err = %v, want %s", name, err, want)
+		}
+	}
+	if _, err := c.Current(); err == nil || err.Error() != want {
+		t.Errorf("Current: err = %v", err)
+	}
+	if got := resolve(t, c, "alpha/m1"); got != "alpha/m1-hello" {
+		t.Errorf("qualified: %s", got)
+	}
+}
+
 func TestResolveUnknown(t *testing.T) {
 	c := open(t, home(t, "alpha", "beta"), nil)
 	all := "alpha/m1-hello, beta/m1-hello, beta/m2-world"

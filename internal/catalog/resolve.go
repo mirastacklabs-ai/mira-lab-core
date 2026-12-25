@@ -46,6 +46,9 @@ func (c *Catalog) Resolve(name string) (*Course, *labspec.Lab, error) {
 		courses = []*Course{co}
 		found = matches(co, labName)
 	} else {
+		if _, err := c.selected(); err != nil {
+			return nil, nil, err
+		}
 		for _, co := range courses {
 			if co.Err == nil {
 				found = append(found, matches(co, n)...)

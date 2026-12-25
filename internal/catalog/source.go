@@ -70,15 +70,22 @@ func ParseSource(arg string, stat func(string) (fs.FileInfo, error)) (Source, er
 	return Source{kind, abs}, nil
 }
 
+// redact is u without user info, query and fragment, any of which may hold a token.
+func redact(u *url.URL) string {
+	c := *u
+	c.User, c.RawQuery, c.ForceQuery, c.Fragment, c.RawFragment = nil, "", false, "", ""
+	return c.String()
+}
+
 func checkHTTPS(raw string) error {
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil:
 		return errors.New("invalid URL: https only") // the parse error would echo any password in raw
 	case u.Scheme != "https":
-		return fmt.Errorf("%s: https only", u.Redacted())
+		return fmt.Errorf("%s: https only", redact(u))
 	case u.Host == "":
-		return fmt.Errorf("%s: no host in URL", u.Redacted())
+		return fmt.Errorf("%s: no host in URL", redact(u))
 	}
 	return nil
 }
@@ -106,11 +113,15 @@ func HTTPSGet(client *http.Client) func(context.Context, string) (io.ReadCloser,
 		}
 		resp, err := c.Do(req)
 		if err != nil {
-			return nil, err
+			var ue *url.Error
+			if errors.As(err, &ue) { // its URL, maybe a redirect target, keeps the query
+				err = ue.Err
+			}
+			return nil, fmt.Errorf("download %s: %w", redact(req.URL), err)
 		}
 		if resp.StatusCode != http.StatusOK {
 			_ = resp.Body.Close()
-			return nil, fmt.Errorf("%s: %s", req.URL.Redacted(), resp.Status)
+			return nil, fmt.Errorf("%s: %s", redact(req.URL), resp.Status)
 		}
 		return resp.Body, nil
 	}

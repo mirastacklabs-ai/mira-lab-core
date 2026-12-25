@@ -139,6 +139,16 @@ func TestOpenSkipsNonCourses(t *testing.T) {
 	}
 }
 
+func TestOpenSkipsInvalidNames(t *testing.T) {
+	l := home(t, "alpha")
+	for _, id := range []string{"Beta", "b", "be_ta", "beta-"} {
+		copyTree(t, fixtures+"beta", l.Content(id))
+	}
+	if got := ids(open(t, l, nil)); !slices.Equal(got, []string{"alpha"}) {
+		t.Errorf("ids = %v", got)
+	}
+}
+
 func TestOpenBrokenCourse(t *testing.T) {
 	c := open(t, home(t, "badmatch"), nil)
 	if len(c.Courses) != 1 || c.Courses[0].Err == nil || !strings.Contains(c.Courses[0].Err.Error(), "does not match") {

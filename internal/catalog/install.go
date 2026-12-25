@@ -12,9 +12,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/semver"
 	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
@@ -49,13 +51,51 @@ func (i Installer) maxBytes() int64 {
 	return defaultMaxBytes
 }
 
+// sweep deletes what killed runs left below courses/. The caller holds the lock, so nothing there is in use.
+func sweep(courses string) error {
+	for _, pattern := range []string{".staging-*", ".old-*"} {
+		stale, err := filepath.Glob(filepath.Join(courses, pattern))
+		if err != nil {
+			return err
+		}
+		for _, p := range stale {
+			if err := os.RemoveAll(p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// refuseRdmaSource fails for a local source inside clab-mira-rdma's home, which core never reads.
+func refuseRdmaSource(src Source) error {
+	if src.Kind == URL {
+		return nil
+	}
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	abs, err := filepath.Abs(src.Ref)
+	if err != nil {
+		return err
+	}
+	if lab.InRdmaHome(abs, user, runtime.GOOS) {
+		return fmt.Errorf("%s is inside the home of clab-mira-rdma: copy the course elsewhere", src.Ref)
+	}
+	return nil
+}
+
 // Add installs or upgrades a course. The new tree is staged and validated first, so a failure leaves an installed
-// course as it was; progress is never touched.
+// course as it was; progress is never touched. It refuses to upgrade a course that has the active lab of any context.
 func (i Installer) Add(ctx context.Context, src Source) (Result, error) {
 	if src.Kind == URL {
 		if err := checkHTTPS(src.Ref); err != nil {
 			return Result{}, err
 		}
+	}
+	if err := refuseRdmaSource(src); err != nil {
+		return Result{}, err
 	}
 	unlock, err := lockHome(ctx, i.Layout.Root)
 	if err != nil {
@@ -66,14 +106,8 @@ func (i Installer) Add(ctx context.Context, src Source) (Result, error) {
 	if err := os.MkdirAll(courses, 0o755); err != nil {
 		return Result{}, err
 	}
-	stale, err := filepath.Glob(filepath.Join(courses, ".staging-*")) // of a killed run: we hold the lock
-	if err != nil {
+	if err := sweep(courses); err != nil {
 		return Result{}, err
-	}
-	for _, p := range stale {
-		if err := os.RemoveAll(p); err != nil {
-			return Result{}, err
-		}
 	}
 	staging, err := os.MkdirTemp(courses, ".staging-*")
 	if err != nil {
@@ -87,7 +121,7 @@ func (i Installer) Add(ctx context.Context, src Source) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	info, err := json.Marshal(sourceInfo{Source: withoutUser(src), Version: m.Version, Installed: i.now().UTC().Format(time.RFC3339)})
+	info, err := json.Marshal(sourceInfo{Source: recorded(src), Version: m.Version, Installed: i.now().UTC().Format(time.RFC3339)})
 	if err != nil {
 		return Result{}, err
 	}
@@ -96,6 +130,11 @@ func (i Installer) Add(ctx context.Context, src Source) (Result, error) {
 	}
 	if err := os.Chmod(staging, 0o755); err != nil { // MkdirTemp makes it private
 		return Result{}, err
+	}
+	if _, err := os.Lstat(i.Layout.Content(m.ID)); err == nil { // an upgrade
+		if err := i.refuseActive(m.ID); err != nil {
+			return Result{}, err
+		}
 	}
 	previous, err := i.swap(m.ID, staging)
 	if err != nil {
@@ -111,11 +150,10 @@ func (i Installer) now() time.Time {
 	return time.Now()
 }
 
-// withoutUser is the source as recorded: never with the credentials of a URL.
-func withoutUser(src Source) string {
+// recorded is the source as saved and shown: a URL without its credentials.
+func recorded(src Source) string {
 	if u, err := url.Parse(src.Ref); src.Kind == URL && err == nil {
-		u.User = nil
-		return u.String()
+		return redact(u)
 	}
 	return src.Ref
 }
@@ -270,6 +308,7 @@ func installedVersion(content string) string {
 // Remove uninstalls a course. It keeps progress.json unless purge, and refuses while the course has the active lab of
 // any docker context.
 func (i Installer) Remove(ctx context.Context, id string, purge bool) error {
+	id = strings.ToLower(id)
 	if id == i.EmbeddedID && id != "" {
 		return fmt.Errorf("%s is the built-in course of this binary; it cannot be removed", id)
 	}

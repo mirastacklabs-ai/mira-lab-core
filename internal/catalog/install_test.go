@@ -24,7 +24,8 @@ import (
 
 type entry struct {
 	name, body, link string
-	typ              byte // 0 = regular file, or a directory if name ends in '/'
+	typ              byte  // 0 = regular file, or a directory if name ends in '/'
+	mode             int64 // 0 = 0644, or 0755 for a directory
 }
 
 func tarGz(t *testing.T, entries []entry) []byte {
@@ -36,11 +37,14 @@ func tarGz(t *testing.T, entries []entry) []byte {
 		h := &tar.Header{Name: e.name, Mode: 0o644, Typeflag: e.typ, Linkname: e.link}
 		switch {
 		case e.typ == tar.TypeXGlobalHeader:
-			h = &tar.Header{Typeflag: e.typ, Name: e.name, PAXRecords: map[string]string{"comment": "abc"}}
+			h = &tar.Header{Typeflag: e.typ, Name: e.name, PAXRecords: map[string]string{"comment": "abc" + e.body}}
 		case e.typ == 0 && strings.HasSuffix(e.name, "/"):
 			h.Typeflag, h.Mode = tar.TypeDir, 0o755
 		case e.typ == 0:
 			h.Typeflag, h.Size = tar.TypeReg, int64(len(e.body))
+		}
+		if e.mode != 0 {
+			h.Mode = e.mode
 		}
 		if err := tw.WriteHeader(h); err != nil {
 			t.Fatal(err)
@@ -298,13 +302,154 @@ func TestAddURL(t *testing.T) {
 		t.Errorf("course = %s from %s", r.Course.ID, r.Course.Source)
 	}
 	noLeftovers(t, i.Layout)
+	if got := read(t, filepath.Join(i.Layout.Content("beta"), "source.json")); strings.ContainsAny(got, "?#@") ||
+		strings.Contains(got, "secret") {
+		t.Errorf("source.json leaks a credential: %s", got)
+	}
+}
 
-	i = installer(t)
-	i.Get, i.MaxBytes = HTTPSGet(srv.Client()), 100
-	if _, err := i.Add(context.Background(), Source{Kind: URL, Ref: srv.URL}); err == nil || !strings.Contains(err.Error(), "larger than") {
-		t.Errorf("oversize download: err = %v", err)
+func TestAddDownloadCap(t *testing.T) {
+	const maxBytes = 1 << 10
+	body := make([]byte, archiveLimit(maxBytes)+1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+	i := installer(t)
+	i.Get, i.MaxBytes = HTTPSGet(srv.Client()), maxBytes
+	_, err := i.Add(context.Background(), Source{Kind: URL, Ref: srv.URL})
+	if err == nil || !strings.Contains(err.Error(), "the archive is larger than") {
+		t.Errorf("err = %v", err)
 	}
 	noLeftovers(t, i.Layout)
+}
+
+// Extended headers are not content, so only the cap on the decompressed stream stops them.
+func TestAddTarHeaderBloat(t *testing.T) {
+	var bloat []entry
+	for range 20 {
+		bloat = append(bloat, entry{name: "pax_global_header", typ: tar.TypeXGlobalHeader, body: strings.Repeat("x", 900<<10)})
+	}
+	i := installer(t)
+	i.MaxBytes = 1 << 15
+	_, err := i.Add(context.Background(), tarFile(t, append(bloat, pack(t, "beta", "")...)))
+	if err == nil || !strings.Contains(err.Error(), "the archive is larger than") {
+		t.Errorf("err = %v", err)
+	}
+	noLeftovers(t, i.Layout)
+}
+
+func TestCapReader(t *testing.T) {
+	if got, err := io.ReadAll(newCapReader(strings.NewReader("12345"), 5)); err != nil || string(got) != "12345" {
+		t.Errorf("at the limit: %q, %v", got, err)
+	}
+	if _, err := io.ReadAll(newCapReader(strings.NewReader("123456"), 5)); err == nil || !strings.Contains(err.Error(), "the archive is larger than 5") {
+		t.Errorf("one byte over: %v", err)
+	}
+}
+
+func TestAddTarCountsGlobalHeaders(t *testing.T) {
+	entries := pack(t, "beta", "")
+	for range maxEntries {
+		entries = append(entries, entry{name: "pax_global_header", typ: tar.TypeXGlobalHeader})
+	}
+	i := installer(t)
+	if _, err := i.Add(context.Background(), tarFile(t, entries)); err == nil || !strings.Contains(err.Error(), "entries") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestAddNormalizesModes(t *testing.T) {
+	i := installer(t)
+	add(t, i, tarFile(t, append(pack(t, "beta", ""),
+		entry{name: "teacher/", mode: 0o777}, entry{name: "teacher/run.sh", body: "x", mode: 0o4777})))
+	for p, want := range map[string]fs.FileMode{"teacher": fs.ModeDir | 0o755, "teacher/run.sh": 0o644} {
+		fi, err := os.Stat(filepath.Join(i.Layout.Content("beta"), p))
+		if err != nil || fi.Mode() != want {
+			t.Errorf("%s: mode %v, %v, want %v", p, fi.Mode(), err, want)
+		}
+	}
+}
+
+func TestCleanName(t *testing.T) {
+	for _, name := range []string{"", "/abs", "..", "../a", "a/../b", `labs\x`, `..\evil`, "C:/x", "labs/a:b", "labs/a\x00b"} {
+		if got, err := cleanName(name); err == nil {
+			t.Errorf("%q: got %q, want an error", name, got)
+		}
+	}
+	for name, want := range map[string]string{"./a/b/": "a/b", "a..b": "a..b", "./": "."} {
+		if got, err := cleanName(name); err != nil || got != want {
+			t.Errorf("%q: got %q, %v", name, got, err)
+		}
+	}
+}
+
+// Core never reads clab-mira-rdma's home, not even as a source to copy from.
+func TestAddRefusesRdmaSource(t *testing.T) {
+	i := installer(t)
+	user := t.TempDir()
+	rdma := filepath.Join(user, ".mira")
+	dir := filepath.Join(rdma, "course")
+	copyTree(t, fixtures+"alpha", dir)
+	file := filepath.Join(rdma, "c.tar.gz")
+	write(t, file, string(tarGz(t, pack(t, "beta", ""))))
+	alias, fileAlias := filepath.Join(user, "alias"), filepath.Join(user, "alias.tar.gz")
+	if err := errors.Join(os.Symlink(dir, alias), os.Symlink(file, fileAlias)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", user)
+	for _, src := range []Source{{Dir, rdma}, {Dir, dir}, {Dir, alias}, {Tarball, file}, {Tarball, fileAlias}} {
+		if _, err := i.Add(context.Background(), src); err == nil || !strings.Contains(err.Error(), "clab-mira-rdma") {
+			t.Errorf("%s: err = %v", src.Ref, err)
+		}
+	}
+	if exists(t, i.Layout.Root) {
+		t.Error("home written")
+	}
+}
+
+func TestAddDirRequiresManifest(t *testing.T) {
+	for name, prepare := range map[string]func(p string) error{
+		"missing":   os.Remove,
+		"symlink":   func(p string) error { return errors.Join(os.Rename(p, p+".real"), os.Symlink("course.yaml.real", p)) },
+		"directory": func(p string) error { return errors.Join(os.Remove(p), os.Mkdir(p, 0o755)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			i := installer(t)
+			src := dirSource(t, "alpha")
+			if err := prepare(filepath.Join(src.Ref, "course.yaml")); err != nil {
+				t.Fatal(err)
+			}
+			// Were the tree walked first, this link would be the error.
+			if err := os.Symlink("/etc", filepath.Join(src.Ref, "labs", "x")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := i.Add(context.Background(), src); err == nil || !strings.Contains(err.Error(), "not a course") {
+				t.Errorf("err = %v", err)
+			}
+			noLeftovers(t, i.Layout)
+		})
+	}
+}
+
+func TestAddRefusesUpgradeOfActiveCourse(t *testing.T) {
+	i := installer(t)
+	add(t, i, dirSource(t, "alpha"))
+	next := dirSource(t, "alpha")
+	write(t, filepath.Join(next.Ref, "course.yaml"), "id: alpha\ntitle: Alpha\nversion: 0.2.0\n")
+	for state, want := range map[string]string{
+		`{"active":{"other":{"lab":"m1-hello","course":"alpha"}}}`: "stop the active lab alpha/m1-hello first",
+		`{"active":`: "state.json",
+	} {
+		write(t, i.Layout.State(), state)
+		if _, err := i.Add(context.Background(), next); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+		if got := read(t, filepath.Join(i.Layout.Content("alpha"), "course.yaml")); strings.Contains(got, "0.2.0") {
+			t.Error("upgraded")
+		}
+		noLeftovers(t, i.Layout)
+	}
+	write(t, i.Layout.State(), `{"active":{"other":{"lab":"m1-hello","course":"beta"}}}`)
+	add(t, i, next)
 }
 
 func TestAddRefusesPlainHTTP(t *testing.T) {
@@ -336,6 +481,10 @@ func TestAddNameShorthand(t *testing.T) {
 
 func TestAddTarRejects(t *testing.T) {
 	outside := t.TempDir()
+	var size int64 // of the good course, so that only the bad entry can trip the cap
+	for _, e := range pack(t, "beta", "") {
+		size += int64(len(e.body))
+	}
 	for name, tc := range map[string]struct {
 		bad      entry
 		maxBytes int64
@@ -350,7 +499,9 @@ func TestAddTarRejects(t *testing.T) {
 		"hardlink":       {bad: entry{name: "labs/h", typ: tar.TypeLink, link: "course.yaml"}, want: "only regular files"},
 		"char device":    {bad: entry{name: "labs/dev", typ: tar.TypeChar}, want: "only regular files"},
 		"fifo":           {bad: entry{name: "labs/fifo", typ: tar.TypeFifo}, want: "only regular files"},
-		"too big":        {bad: entry{name: "labs/big", body: strings.Repeat("x", 2048)}, maxBytes: 1024, want: "larger than"},
+		"too big":        {bad: entry{name: "labs/big", body: strings.Repeat("x", 2048)}, maxBytes: size + 1024, want: "the course is larger than"},
+		"backslash":      {bad: entry{name: `labs\..\..\evil`, body: "x"}, want: "unsafe path"},
+		"colon":          {bad: entry{name: "labs/c:evil", body: "x"}, want: "unsafe path"},
 		"duplicate":      {bad: entry{name: "course.yaml", body: "id: beta\n"}, want: "course.yaml"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -379,6 +530,7 @@ func TestAddTarRejects(t *testing.T) {
 func TestAddLeavesNoStaging(t *testing.T) {
 	i := installer(t)
 	write(t, filepath.Join(i.Layout.courses(), ".staging-crashed", "f"), "x") // from a killed run
+	write(t, filepath.Join(i.Layout.courses(), ".old-crashed", "old", "f"), "x")
 	if _, err := i.Add(context.Background(), dirSource(t, "badmatch")); err == nil {
 		t.Fatal("want error")
 	}
@@ -547,6 +699,19 @@ func TestRemoveRefusesActive(t *testing.T) {
 	}
 }
 
+func TestRemoveIgnoresCase(t *testing.T) {
+	i := installer(t)
+	add(t, i, dirSource(t, "alpha"))
+	write(t, i.Layout.Current(), "alpha\n")
+	if err := i.Remove(context.Background(), "ALPHA", false); err != nil || exists(t, i.Layout.Content("alpha")) || exists(t, i.Layout.Current()) {
+		t.Errorf("err = %v", err)
+	}
+	i.EmbeddedID = "fix"
+	if err := i.Remove(context.Background(), "FIX", true); err == nil || !strings.Contains(err.Error(), "built-in") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestRemoveClearsCurrent(t *testing.T) {
 	i := installer(t)
 	add(t, i, dirSource(t, "alpha"))
@@ -567,7 +732,7 @@ func TestRemoveEmbeddedRefused(t *testing.T) {
 	if err := i.Remove(context.Background(), "fix", true); err == nil || !strings.Contains(err.Error(), "built-in") {
 		t.Errorf("err = %v", err)
 	}
-	for _, id := range []string{"_embedded", "..", "../x", "a/b", ""} {
+	for _, id := range []string{"_embedded", "_EMBEDDED", "..", "../x", "a/b", ""} {
 		if err := i.Remove(context.Background(), id, true); err == nil || !strings.Contains(err.Error(), "invalid course id") {
 			t.Errorf("%q: err = %v", id, err)
 		}
