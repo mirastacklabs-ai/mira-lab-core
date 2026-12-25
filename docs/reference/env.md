@@ -6,12 +6,13 @@
 | Name | Default | Meaning |
 |---|---|---|
 | `MIRA_LAB_HOME` | `~/.mira-lab` | Where courses, progress, lab state and run directories are kept. Absolute, without `:`, not `$HOME`; under `$HOME` on macOS. |
-| `MIRA_DOCKER_CONTEXT` | `colima-mira` on macOS, else the current context | Docker context the labs run in. `--context` wins. |
-| `MIRA_ARCH` | unset | `x86_64` selects the `colima-mira-amd64` default context on macOS. |
+| `MIRA_DOCKER_CONTEXT` | on macOS `colima-mira-lab` if that docker context exists, else `colima-mira`; on Linux the current context | Docker context the labs run in. `--context` wins. |
+| `MIRA_ARCH` | unset | `x86_64` selects the `-amd64` default context on macOS (`colima-mira-lab-amd64`, else `colima-mira-amd64`) and the arch of `mira vm`. |
 | `MIRA_CLAB_IMAGE` | the pinned containerlab image | Image that runs `containerlab`. |
-| `MIRA_PORT_SPEED` | `1000`; `200` on `colima-mira-amd64` | Simulated switch port speed in Mb/s. |
-| `MIRA_DCQCN_TIME_SCALE` | `4`; `32` on `colima-mira-amd64` | DCQCN time scale of the simulation. |
-| `MIRA_DCQCN_STALL_MS` | `0`; `185` on `colima-mira-amd64` | ACK stall allowance in ms for the DCQCN minimum rate. |
+| `MIRA_PORT_SPEED` | `1000`; `200` on `colima-mira-amd64` and `colima-mira-lab-amd64` | Simulated switch port speed in Mb/s. |
+| `MIRA_DCQCN_TIME_SCALE` | `4`; `32` on `colima-mira-amd64` and `colima-mira-lab-amd64` | DCQCN time scale of the simulation. |
+| `MIRA_DCQCN_STALL_MS` | `0`; `185` on `colima-mira-amd64` and `colima-mira-lab-amd64` | ACK stall allowance in ms for the DCQCN minimum rate. |
 | `MIRA_GRAFANA_PORT` | per docker context | Host port of the lab's Grafana. |
+| `MIRA_HOST_EXPORTER_IMAGE` | the release's `mira-host-exporter`, else `:latest` | Image of the host exporter of courses that declare `exporters: [host]`. |
 | `NO_COLOR` | unset | Any value turns colored output off. |
 | any key of the course's `images` | the course's image ref | Overrides that image for containerlab. |

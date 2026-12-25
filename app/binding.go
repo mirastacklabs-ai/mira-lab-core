@@ -12,6 +12,7 @@ import (
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/catalog"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/course"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/mcp"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/panel"
 )
 
@@ -31,7 +32,11 @@ func bind(o Options, server, dockerContext, courseID string, warn io.Writer) (*b
 	if err != nil {
 		return nil, err
 	}
-	b := &binding{o: o, server: server, dockerContext: dockerContextFor(dockerContext, os.Getenv)}
+	ctx, err := dockerContextFor(dockerContext, os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	b := &binding{o: o, server: server, dockerContext: ctx}
 	if b.course, err = courseForActive(cat, b.dockerContext); err != nil {
 		return nil, err
 	}
@@ -66,6 +71,14 @@ func (b *binding) courseID() (id, title string) {
 	return b.course.ID, b.course.Title
 }
 
+// tutor is what the bound course adds to the MCP server.
+func (b *binding) tutor() mcp.Tutor {
+	if b.course == nil {
+		return mcp.Tutor{}
+	}
+	return mcp.Tutor{Title: b.course.Title, Instructions: b.course.Teacher, Allowlist: b.course.Allowlist}
+}
+
 // refuse is an error for the learner that asks for a restart.
 func (b *binding) refuse(format string, args ...any) error {
 	return &lab.LearnerError{Msg: fmt.Sprintf(format, args...) + "; restart " + b.server}
@@ -88,11 +101,8 @@ func (b *binding) check() error {
 		if err != nil {
 			return err
 		}
-		c, err := currentCourse(cat)
-		if err != nil {
-			return err
-		}
-		if c != nil || a != nil && a.Course != "" {
+		// A current course that is broken counts too: the restart reports it.
+		if c, err := currentCourse(cat); err != nil || c != nil || a != nil && a.Course != "" {
 			return b.refuse("a course is now available")
 		}
 		return nil

@@ -1,92 +1,131 @@
-# HELP mira_host_cnp_rx_total CNPs received by the reaction point.
-# TYPE mira_host_cnp_rx_total counter
-mira_host_cnp_rx_total{dev="eth1",prio="6"} 9
-# HELP mira_host_cnp_sent_total CNPs sent by the notification point.
-# TYPE mira_host_cnp_sent_total counter
-mira_host_cnp_sent_total{dev="eth1",prio="6"} 11
-# HELP mira_host_cnp_suppressed_total CNPs suppressed by the NP interval filter.
-# TYPE mira_host_cnp_suppressed_total counter
-mira_host_cnp_suppressed_total{dev="eth1",prio="6"} 3
-# HELP mira_host_exporter_source_up 1 if the source was read in this scrape, else 0.
-# TYPE mira_host_exporter_source_up gauge
-mira_host_exporter_source_up{source="dcqcn"} 1
-mira_host_exporter_source_up{source="netdev"} 1
-mira_host_exporter_source_up{source="pfc"} 1
-mira_host_exporter_source_up{source="rdma"} 1
-# HELP mira_host_if_rx_bytes_total Interface rx bytes.
-# TYPE mira_host_if_rx_bytes_total counter
-mira_host_if_rx_bytes_total{if="eth1"} 1000
-# HELP mira_host_if_rx_packets_total Interface rx packets.
-# TYPE mira_host_if_rx_packets_total counter
-mira_host_if_rx_packets_total{if="eth1"} 10
-# HELP mira_host_if_tx_bytes_total Interface tx bytes.
-# TYPE mira_host_if_tx_bytes_total counter
-mira_host_if_tx_bytes_total{if="eth1"} 2000
-# HELP mira_host_if_tx_packets_total Interface tx packets.
-# TYPE mira_host_if_tx_packets_total counter
-mira_host_if_tx_packets_total{if="eth1"} 20
-# HELP mira_host_np_ce_total CE-marked packets seen by the notification point.
-# TYPE mira_host_np_ce_total counter
-mira_host_np_ce_total{dev="eth1"} 40
-# HELP mira_host_pfc_drops_total Packets dropped by the PFC agent, per priority.
-# TYPE mira_host_pfc_drops_total counter
-mira_host_pfc_drops_total{dev="eth1",priority="0"} 0
-mira_host_pfc_drops_total{dev="eth1",priority="1"} 0
-mira_host_pfc_drops_total{dev="eth1",priority="2"} 0
-mira_host_pfc_drops_total{dev="eth1",priority="3"} 1
-mira_host_pfc_drops_total{dev="eth1",priority="4"} 0
-mira_host_pfc_drops_total{dev="eth1",priority="5"} 0
-mira_host_pfc_drops_total{dev="eth1",priority="6"} 0
-mira_host_pfc_drops_total{dev="eth1",priority="7"} 0
-# HELP mira_host_pfc_enabled 1 if PFC is enabled on the priority.
-# TYPE mira_host_pfc_enabled gauge
-mira_host_pfc_enabled{dev="eth1",priority="0"} 0
-mira_host_pfc_enabled{dev="eth1",priority="1"} 0
-mira_host_pfc_enabled{dev="eth1",priority="2"} 0
-mira_host_pfc_enabled{dev="eth1",priority="3"} 1
-mira_host_pfc_enabled{dev="eth1",priority="4"} 0
-mira_host_pfc_enabled{dev="eth1",priority="5"} 0
-mira_host_pfc_enabled{dev="eth1",priority="6"} 0
-mira_host_pfc_enabled{dev="eth1",priority="7"} 0
-# HELP mira_host_pfc_rx_total PFC pause indications received, per priority.
-# TYPE mira_host_pfc_rx_total counter
-mira_host_pfc_rx_total{dev="eth1",priority="0"} 0
-mira_host_pfc_rx_total{dev="eth1",priority="1"} 0
-mira_host_pfc_rx_total{dev="eth1",priority="2"} 0
-mira_host_pfc_rx_total{dev="eth1",priority="3"} 8
-mira_host_pfc_rx_total{dev="eth1",priority="4"} 0
-mira_host_pfc_rx_total{dev="eth1",priority="5"} 0
-mira_host_pfc_rx_total{dev="eth1",priority="6"} 0
-mira_host_pfc_rx_total{dev="eth1",priority="7"} 0
-# HELP mira_host_pfc_tx_total PFC pause requests sent, per priority.
-# TYPE mira_host_pfc_tx_total counter
-mira_host_pfc_tx_total{dev="eth1",priority="0"} 0
-mira_host_pfc_tx_total{dev="eth1",priority="1"} 0
-mira_host_pfc_tx_total{dev="eth1",priority="2"} 0
-mira_host_pfc_tx_total{dev="eth1",priority="3"} 12
-mira_host_pfc_tx_total{dev="eth1",priority="4"} 0
-mira_host_pfc_tx_total{dev="eth1",priority="5"} 0
-mira_host_pfc_tx_total{dev="eth1",priority="6"} 0
-mira_host_pfc_tx_total{dev="eth1",priority="7"} 0
-# HELP mira_host_rdma_counter_total RDMA device counters, named as the kernel gives them.
-# TYPE mira_host_rdma_counter_total counter
-mira_host_rdma_counter_total{counter="rcvd_pkts",dev="rxe-lab-h1-abc123"} 7
-mira_host_rdma_counter_total{counter="sent_pkts",dev="rxe-lab-h1-abc123"} 5
-# HELP mira_host_rp_alpha DCQCN congestion estimate alpha of a flow, 0 to 1.
-# TYPE mira_host_rp_alpha gauge
-mira_host_rp_alpha{dev="eth1",peer="10.0.0.2",qpn="17"} 0.25
-mira_host_rp_alpha{dev="eth1",peer="10.0.0.3\"x",qpn="19"} 1
-# HELP mira_host_rp_rate_bps Current DCQCN rate of a flow in bit/s.
-# TYPE mira_host_rp_rate_bps gauge
-mira_host_rp_rate_bps{dev="eth1",peer="10.0.0.2",qpn="17"} 500000000
-mira_host_rp_rate_bps{dev="eth1",peer="10.0.0.3\"x",qpn="19"} 1000000
-# HELP mira_host_rp_rate_cuts_total Rate cuts applied by the reaction point.
-# TYPE mira_host_rp_rate_cuts_total counter
-mira_host_rp_rate_cuts_total{dev="eth1"} 6
-# HELP mira_host_rp_slots_full_total Flows not rate-limited because all RP slots were in use.
-# TYPE mira_host_rp_slots_full_total counter
-mira_host_rp_slots_full_total{dev="eth1"} 1
-# HELP mira_host_rp_target_bps Current DCQCN target rate of a flow in bit/s.
-# TYPE mira_host_rp_target_bps gauge
-mira_host_rp_target_bps{dev="eth1",peer="10.0.0.2",qpn="17"} 800000000
-mira_host_rp_target_bps{dev="eth1",peer="10.0.0.3\"x",qpn="19"} 2000000
+# HELP mira_cgroup_cpu_throttled_seconds_total Time the container was CPU-throttled.
+# TYPE mira_cgroup_cpu_throttled_seconds_total counter
+mira_cgroup_cpu_throttled_seconds_total{container="02fdfe2b3323"} 0
+mira_cgroup_cpu_throttled_seconds_total{container="ad02729cd133"} 0.25
+# HELP mira_cgroup_cpu_usage_seconds_total CPU time used by the container.
+# TYPE mira_cgroup_cpu_usage_seconds_total counter
+mira_cgroup_cpu_usage_seconds_total{container="02fdfe2b3323"} 23.723744
+mira_cgroup_cpu_usage_seconds_total{container="ad02729cd133"} 1479.318607
+# HELP mira_cgroup_memory_bytes Memory charged to the container.
+# TYPE mira_cgroup_memory_bytes gauge
+mira_cgroup_memory_bytes{container="02fdfe2b3323"} 1048576
+mira_cgroup_memory_bytes{container="ad02729cd133"} 261308416
+# HELP mira_cgroup_pressure_seconds_total Time the container stalled on a resource (PSI).
+# TYPE mira_cgroup_pressure_seconds_total counter
+mira_cgroup_pressure_seconds_total{container="02fdfe2b3323",kind="full",resource="cpu"} 1.518273
+mira_cgroup_pressure_seconds_total{container="02fdfe2b3323",kind="full",resource="io"} 1.518273
+mira_cgroup_pressure_seconds_total{container="02fdfe2b3323",kind="full",resource="memory"} 1.518273
+mira_cgroup_pressure_seconds_total{container="02fdfe2b3323",kind="some",resource="cpu"} 1.519917
+mira_cgroup_pressure_seconds_total{container="02fdfe2b3323",kind="some",resource="io"} 1.519917
+mira_cgroup_pressure_seconds_total{container="02fdfe2b3323",kind="some",resource="memory"} 1.519917
+mira_cgroup_pressure_seconds_total{container="ad02729cd133",kind="full",resource="cpu"} 1.518273
+mira_cgroup_pressure_seconds_total{container="ad02729cd133",kind="full",resource="io"} 1.518273
+mira_cgroup_pressure_seconds_total{container="ad02729cd133",kind="full",resource="memory"} 1.518273
+mira_cgroup_pressure_seconds_total{container="ad02729cd133",kind="some",resource="cpu"} 1.519917
+mira_cgroup_pressure_seconds_total{container="ad02729cd133",kind="some",resource="io"} 1.519917
+mira_cgroup_pressure_seconds_total{container="ad02729cd133",kind="some",resource="memory"} 1.519917
+# HELP mira_host_context_switches_total Context switches since boot.
+# TYPE mira_host_context_switches_total counter
+mira_host_context_switches_total 177657461
+# HELP mira_host_cpu_seconds_total CPU time per mode.
+# TYPE mira_host_cpu_seconds_total counter
+mira_host_cpu_seconds_total{cpu="0",mode="idle"} 123888.37
+mira_host_cpu_seconds_total{cpu="0",mode="iowait"} 57.55
+mira_host_cpu_seconds_total{cpu="0",mode="irq"} 0
+mira_host_cpu_seconds_total{cpu="0",mode="nice"} 0
+mira_host_cpu_seconds_total{cpu="0",mode="softirq"} 97.03
+mira_host_cpu_seconds_total{cpu="0",mode="steal"} 0
+mira_host_cpu_seconds_total{cpu="0",mode="system"} 278.91
+mira_host_cpu_seconds_total{cpu="0",mode="user"} 347.51
+mira_host_cpu_seconds_total{cpu="1",mode="idle"} 123979.08
+mira_host_cpu_seconds_total{cpu="1",mode="iowait"} 53.88
+mira_host_cpu_seconds_total{cpu="1",mode="irq"} 0
+mira_host_cpu_seconds_total{cpu="1",mode="nice"} 0
+mira_host_cpu_seconds_total{cpu="1",mode="softirq"} 34.26
+mira_host_cpu_seconds_total{cpu="1",mode="steal"} 0
+mira_host_cpu_seconds_total{cpu="1",mode="system"} 284.12
+mira_host_cpu_seconds_total{cpu="1",mode="user"} 374.71
+# HELP mira_host_disk_io_seconds_total Time the device had I/O in progress.
+# TYPE mira_host_disk_io_seconds_total counter
+mira_host_disk_io_seconds_total{device="vda"} 20.19
+# HELP mira_host_disk_read_bytes_total Bytes read from the device.
+# TYPE mira_host_disk_read_bytes_total counter
+mira_host_disk_read_bytes_total{device="vda"} 574159360
+# HELP mira_host_disk_written_bytes_total Bytes written to the device.
+# TYPE mira_host_disk_written_bytes_total counter
+mira_host_disk_written_bytes_total{device="vda"} 356070912
+# HELP mira_host_forks_total Processes and threads created since boot.
+# TYPE mira_host_forks_total counter
+mira_host_forks_total 1002837
+# HELP mira_host_load1 1 minute load average.
+# TYPE mira_host_load1 gauge
+mira_host_load1 0
+# HELP mira_host_load15 15 minute load average.
+# TYPE mira_host_load15 gauge
+mira_host_load15 0.07
+# HELP mira_host_load5 5 minute load average.
+# TYPE mira_host_load5 gauge
+mira_host_load5 0.01
+# HELP mira_host_memory_bytes Memory by /proc/meminfo field.
+# TYPE mira_host_memory_bytes gauge
+mira_host_memory_bytes{field="Buffers"} 1689497600
+mira_host_memory_bytes{field="Cached"} 4432089088
+mira_host_memory_bytes{field="Dirty"} 5066752
+mira_host_memory_bytes{field="MemAvailable"} 15345790976
+mira_host_memory_bytes{field="MemFree"} 7288807424
+mira_host_memory_bytes{field="MemTotal"} 16732168192
+mira_host_memory_bytes{field="SwapFree"} 0
+mira_host_memory_bytes{field="SwapTotal"} 0
+# HELP mira_host_net_receive_bytes_total Interface receive bytes.
+# TYPE mira_host_net_receive_bytes_total counter
+mira_host_net_receive_bytes_total{dev="br-0ed6f960ec2f"} 5315949
+mira_host_net_receive_bytes_total{dev="eth0"} 8501575946
+mira_host_net_receive_bytes_total{dev="lo"} 278863
+# HELP mira_host_net_receive_drops_total Interface receive drops.
+# TYPE mira_host_net_receive_drops_total counter
+mira_host_net_receive_drops_total{dev="br-0ed6f960ec2f"} 0
+mira_host_net_receive_drops_total{dev="eth0"} 2
+mira_host_net_receive_drops_total{dev="lo"} 0
+# HELP mira_host_net_receive_packets_total Interface receive packets.
+# TYPE mira_host_net_receive_packets_total counter
+mira_host_net_receive_packets_total{dev="br-0ed6f960ec2f"} 90168
+mira_host_net_receive_packets_total{dev="eth0"} 6189082
+mira_host_net_receive_packets_total{dev="lo"} 3153
+# HELP mira_host_net_transmit_bytes_total Interface transmit bytes.
+# TYPE mira_host_net_transmit_bytes_total counter
+mira_host_net_transmit_bytes_total{dev="br-0ed6f960ec2f"} 6680917
+mira_host_net_transmit_bytes_total{dev="eth0"} 58515935
+mira_host_net_transmit_bytes_total{dev="lo"} 278863
+# HELP mira_host_net_transmit_drops_total Interface transmit drops.
+# TYPE mira_host_net_transmit_drops_total counter
+mira_host_net_transmit_drops_total{dev="br-0ed6f960ec2f"} 0
+mira_host_net_transmit_drops_total{dev="eth0"} 1
+mira_host_net_transmit_drops_total{dev="lo"} 0
+# HELP mira_host_net_transmit_packets_total Interface transmit packets.
+# TYPE mira_host_net_transmit_packets_total counter
+mira_host_net_transmit_packets_total{dev="br-0ed6f960ec2f"} 87620
+mira_host_net_transmit_packets_total{dev="eth0"} 782347
+mira_host_net_transmit_packets_total{dev="lo"} 3153
+# HELP mira_host_pressure_seconds_total Time stalled on a resource (PSI).
+# TYPE mira_host_pressure_seconds_total counter
+mira_host_pressure_seconds_total{kind="full",resource="cpu"} 0
+mira_host_pressure_seconds_total{kind="full",resource="io"} 67.384163
+mira_host_pressure_seconds_total{kind="full",resource="memory"} 0.102858
+mira_host_pressure_seconds_total{kind="some",resource="cpu"} 155.394471
+mira_host_pressure_seconds_total{kind="some",resource="io"} 68.958932
+mira_host_pressure_seconds_total{kind="some",resource="memory"} 0.103557
+# HELP mira_host_procs_blocked Tasks blocked waiting for I/O.
+# TYPE mira_host_procs_blocked gauge
+mira_host_procs_blocked 1
+# HELP mira_host_procs_running Tasks that are running or runnable.
+# TYPE mira_host_procs_running gauge
+mira_host_procs_running 1
+# HELP mira_host_source_up 1 if the source was read in this scrape, else 0.
+# TYPE mira_host_source_up gauge
+mira_host_source_up{source="cgroup"} 1
+mira_host_source_up{source="diskstats"} 1
+mira_host_source_up{source="loadavg"} 1
+mira_host_source_up{source="meminfo"} 1
+mira_host_source_up{source="netdev"} 1
+mira_host_source_up{source="pressure"} 1
+mira_host_source_up{source="stat"} 1

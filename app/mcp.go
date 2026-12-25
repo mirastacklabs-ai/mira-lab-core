@@ -64,10 +64,10 @@ func newMCP(o Options, st streams) *cobra.Command {
 			ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			t := &sdk.IOTransport{Reader: io.NopCloser(c.InOrStdin()), Writer: nopWriteCloser{out}}
-			return mcp.NewServer(b, o.Build.withDefaults().Version).Run(ctx, t)
+			return mcp.NewServer(b, o.Build.withDefaults().Version, bound.tutor()).Run(ctx, t)
 		},
 	}
 	cmd.Flags().StringVar(&courseID, "course", "", "course to serve when no lab is active (default: the current one)")
-	cmd.Flags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)")
+	cmd.Flags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira)")
 	return cmd
 }

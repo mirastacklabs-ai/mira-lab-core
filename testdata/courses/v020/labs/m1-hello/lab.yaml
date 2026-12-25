@@ -1,0 +1,22 @@
+id: m1-hello
+module: M1
+title: Hello
+summary: Create a file on one node.
+topology: m1-hello.clab.yml
+telemetry: false
+ready:
+  probes:
+    - {node: n1, cmd: "true"}
+tasks:
+  - id: t1
+    title: Create the file
+checks:
+  - id: hello
+    task: t1
+    desc: /tmp/hello exists on n1
+    node: n1
+    cmd: "test -f /tmp/hello"
+    expect: {exit: 0}
+    hints: ["create /tmp/hello on n1"]
+solution:
+  - {task: t1, node: n1, cmd: "touch /tmp/hello"}

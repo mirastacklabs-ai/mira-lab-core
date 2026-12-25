@@ -5,6 +5,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -222,7 +223,12 @@ func (b *EngineBackend) Exec(ctx context.Context, node string, argv []string) (s
 	if !contains(nodes, node) {
 		return "", -1, fmt.Errorf("unknown node %q in lab %s", node, d.Lab)
 	}
-	return e.Exec.Run(ctx, runner.ContainerName(d.Name, node), ShellJoin(argv), 60*time.Second)
+	// No shell: the words the allowlist admitted are the words the command gets.
+	x, ok := e.Exec.(runner.ArgvExec)
+	if !ok {
+		return "", -1, errors.New("show: this runner cannot run a command without a shell")
+	}
+	return x.RunArgv(ctx, runner.ContainerName(d.Name, node), argv, 60*time.Second)
 }
 
 func contains(ss []string, s string) bool {

@@ -1,8 +1,8 @@
 # Handoff
 
-Last updated 2026-12-25 15:20. Start here when resuming. **C1 is complete and in its PR.** C0 is merged and tagged
-`v0.1.0`. All C1 tasks, the gate and the final whole-branch review are done; the final fix wave is re-reviewed.
-Left: PR #4 CI, squash-merge, tag `v0.2.0`, watch the release, then plan C2.
+Last updated 2026-12-25. Start here when resuming. **C2 is implemented on `c2-manifest-telemetry`** (Tasks 1-8 of
+[its plan](plans/2026-12-25-c2-course-manifest-telemetry.md)). Left: Task 9 (gate and arm64 smoke) and Task 10 (PR,
+merge, tag `v0.3.0`, release). C0 (`v0.1.0`) and C1 (`v0.2.0`) are released.
 
 ## Ground rules (user decisions, 2026-12-25)
 
@@ -21,7 +21,7 @@ Left: PR #4 CI, squash-merge, tag `v0.2.0`, watch the release, then plan C2.
 |---|---|---|---|
 | C0 | Standalone copy of rdma's engine (`app`, `labspec` public) | Done: PR #1 merged, `v0.1.0` | `main` `7f6a36b` |
 | C1 | Runtime courses, `course add/list/use/remove`, qualified lab ids, per-course progress in `~/.mira-lab`, course-declared images, core releases `mira` | Tasks 0–13 done; 14–16 left | `c1-runtime-courses` |
-| C2 | F4 `course.yaml` (teacher, allowlist, VM profiles; `vm/colima` comes in here), F5 pluggable telemetry + generic host exporter | Not started, not planned | — |
+| C2 | F4 `course.yaml` (teacher, allowlist, VM profiles, `mira vm`), F5 pluggable telemetry + generic host exporter | Tasks 1-8 done; 9-10 left | `c2-manifest-telemetry` |
 | K0–K4 | clab-mira-compute course on core | Not started | `../clab-mira-compute` |
 
 C1 plan: [plans/2026-12-25-c1-runtime-courses.md](plans/2026-12-25-c1-runtime-courses.md). C1 commits on the branch:
@@ -37,23 +37,55 @@ C1 plan: [plans/2026-12-25-c1-runtime-courses.md](plans/2026-12-25-c1-runtime-co
 | Final review (Opus) fix wave: tutor refresh, named forget prompt, first-run hint, `<course>/<lab>` messages, download timeout | `077752c` | Re-reviewed |
 | 13 real-lab smoke, arm64 | no commit | **Passed** (below) |
 
+## C2 parked minors
+
+- Custom exporter images (`exporters: [{name, image, port}]`): no course needs one yet.
+- Per-cgroup series carry the short container id, not the lab node name (compute M5/K2 is the first consumer).
+- No per-process metrics (compute's `per-process.json`); cgroup level covers K0-K1.
+- The host exporter sidecar is not isolated from `entrypoint`, `env` or `exec` in `topology.defaults` (C3).
+- A source that hangs on a read leaves its goroutine blocked, one per scrape.
+- The `ghcr.io` host exporter package may start out private; making it public needs the user (Task 10). The release
+  stays a draft until an anonymous pull works.
+- `mira vm up` has run only against a stubbed `colima`; its first real run is a K0 step with the user's go-ahead.
+
+## v0.3.0 notes
+
+Draft for the release. v0.2.0 courses run unchanged.
+
+Breaking:
+
+- `mira-host-exporter` is now a generic `/proc` and cgroup v2 exporter. Its RDMA collectors and their flags (`--if`,
+  `--rpd-socket`, `--rdma`, `--mira-dcb`, `--sys-root`, `--rdma-dev-file`, `MIRA_RDMA_NETDEV`) are removed. A course
+  that passes them must keep its own copy of the exporter.
+- The tutor's `show` tool admits only commands of core's registry: `ip`, `ethtool`, `tc` and others are refused.
+  `cat` checks every argument against one rule: a listed `/proc` or cgroup file, or a single file name directly under
+  `/root/results` (no globs or subdirectories), at most 4 per command.
+- On macOS the default docker context is `colima-mira-lab` when it exists, else `colima-mira` as before. After
+  `mira vm up`, reach labs started on v0.2.0 with `--context colima-mira`. If docker cannot say whether the context
+  exists, commands stop and ask for `--context`.
+- The MCP tutor's title changes from `Mira RDMA tutor` to `Mira tutor`, or `Mira <title> tutor` with a course, and
+  core's RDMA teacher text and prompts are removed.
+
+New:
+
+- `course.yaml` takes `teacher`, `show_allowlist`, `vm` and `telemetry` (all optional, see the README), and
+  `mira course check` validates a course without installing it.
+- `mira vm up|status|down` creates core's lab VM (`mira-lab`, `mira-lab-amd64`).
+- Image `ghcr.io/mirastacklabs-ai/mira-host-exporter` for linux/amd64 and linux/arm64, signed with cosign.
+- The panel frames the course's first dashboard when the course has no Topology dashboard.
+
+Fixed:
+
+- A topology without `defaults.kind` failed to deploy with telemetry on v0.2.0; the appended nodes now get
+  `kind: linux`.
+
 ## Resume here
 
-1. Done: the re-review of `a314d49`, the Task 14 gate (lint, tests, build, docs and notices checks, golden-check 70
-   identical, 21 modules identical to `main`, the `~/.mira` grep finds only the refusal guard), the final Opus review
-   (0 P0/P1) and its fix wave `077752c`.
-2. **Task 15**: wait for CI on the C1 PR, then squash-merge with the `Co-Authored-By: Claude Opus 5.5` trailer. Tag
-   `v0.2.0` on `main` and watch `release.yml` (draft → verify → publish: 3 archives, 3 SBOMs, a cosign bundle). Check
-   `mira version` from the darwin archive and `go list -m …@v0.2.0`. The release notes say **`app.Course.ID` is now
-   required whenever `Labs` is set** (breaking for course binaries built on v0.1.0).
-3. **Task 16**: delete the branch, and remove `.superpowers/sdd/2026-12-25-c1-runtime-courses` after carrying the
-   deferred minors below into the C2 plan.
-4. **Dependabot PRs #2 (`golang.org/x/sys` 0.51.0) and #3 (`spf13/pflag` 1.1.0)**: rebase onto the new `main`, wait
-   for green CI, merge.
-5. **Next: plan C2** (Opus), then compute K0. For K0:
-   - its `course.yaml` needs `version:` and `core: ">=0.2.0"`;
-   - labs need `telemetry: false` until F5, and image refs pinned in their topology files;
-   - the repo needs a `course.tar.gz` release asset so `mira course add compute` works by name.
+1. Task 9 of the C2 plan: gate, `qa-reviewer` on the whole branch, arm64 smoke on `colima-mira`.
+2. Task 10: PR, green CI, squash-merge, tag `v0.3.0`, watch the release (archives and the exporter image).
+3. Dependabot PRs #2 and #3 are outside C2.
+4. Compute: K0 runs on v0.2.0 (no `teacher`, `vm`, `show_allowlist` or `telemetry` keys; labs `telemetry: false`).
+   After v0.3.0 it adds them with `core: ">=0.3.0"`.
 
 ## Task 13 smoke evidence (arm64, `colima-mira`, 2026-12-25 13:33)
 
@@ -100,19 +132,11 @@ The smoke home was torn down, and no `clab-mira-*` containers remain. amd64 real
 - `course add` holds the home lock during the download (the body has a 10-minute deadline; connect and headers time out at 30 s), as the plan allows. `LockHome` prints a waiting message.
 - Container names can collide (course `a` + lab `b-c` vs course `a-b` + lab `c`). This is harmless: Start refuses existing names, and only one lab runs per docker context.
 
-## Deferred minors (fold into C2 where they fit)
+## Deferred minors from C1 still open
 
-- semver: the prerelease identifier `-5` is treated as numeric, and `1.2.3-01` is accepted.
-- Home guard: a symlinked ancestor gets past it while `~/.mira` doesn't exist yet. Core would then create `~/.mira`; no rdma data is at risk.
-- catalog:
-  - the failed-restore message points at a `.old-*` dir that the next `course add` sweeps;
-  - `TestAddURL` has no `?query#frag`, so its redaction assertion can't fail;
-  - `cleanName` refuses a whole tarball for a `:` or `\` even in paths that aren't installed.
-- `docs-ref-check` and `notices-check` also fail on staged-but-uncommitted regenerated files (CI is unaffected).
-- `gen-docs` doesn't clean `docs/reference/`, so a page it stopped producing still passes `docs-ref-check`.
-- The 10-minute body deadline of `course add` has no test of its own.
-- A panel or MCP server started with no course reports a newly current *broken* course's error, not the restart message.
-- The installed-course `ValidName` check runs at load. The embedded-course check was added in `077752c`.
+- Home guard: a symlinked ancestor gets past it while `~/.mira` doesn't exist yet. Core would then create `~/.mira`;
+  no rdma data is at risk.
+- Container names can collide (course `a` + lab `b-c` vs course `a-b` + lab `c`); harmless.
 
 ## Environment notes
 

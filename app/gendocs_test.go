@@ -48,3 +48,22 @@ func TestGenDocsWritesReference(t *testing.T) {
 		}
 	}
 }
+
+func TestGenDocsRemovesStalePages(t *testing.T) {
+	dir := t.TempDir()
+	for f, text := range map[string]string{"old.md": generatedMark + "\n", "own.md": "x\n", "keep.txt": "x\n"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := newRoot(testOptions(), stubProbe{goos: "linux"}, testStreams(&bytes.Buffer{}), false)
+	root.SetArgs([]string{"gen-docs", dir})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	for f, want := range map[string]bool{"old.md": false, "own.md": true, "keep.txt": true, "cli.md": true, "env.md": true} {
+		if _, err := os.Stat(filepath.Join(dir, f)); (err == nil) != want {
+			t.Errorf("%s: %v, want present %v", f, err, want)
+		}
+	}
+}

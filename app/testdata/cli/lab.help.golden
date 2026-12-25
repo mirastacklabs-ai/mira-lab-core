@@ -15,7 +15,7 @@ Available Commands:
   stop        Destroy the active lab
 
 Flags:
-      --context string   docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)
+      --context string   docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira)
   -h, --help             help for lab
       --no-color         disable colored output
 

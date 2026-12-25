@@ -173,6 +173,70 @@ func TestMCPCommandServesInitialize(t *testing.T) {
 	}
 }
 
+// serverTitle is the title the server gives on initialize.
+func serverTitle(t *testing.T, line []byte) string {
+	t.Helper()
+	var resp struct {
+		Result struct {
+			ServerInfo   struct{ Title string } `json:"serverInfo"`
+			Instructions string
+		}
+	}
+	if err := json.Unmarshal(line, &resp); err != nil {
+		t.Fatalf("bad frame %q: %v", line, err)
+	}
+	return resp.Result.ServerInfo.Title + "\n" + resp.Result.Instructions
+}
+
+func TestMCPServesCourseTutor(t *testing.T) {
+	installCopy(t, "alpha", "hostonly")
+	send := mcpSession(t, Options{}, "--context", "ctx1", "--course", "hostonly")
+	got := serverTitle(t, send(mcpInit))
+	title, ins, _ := strings.Cut(got, "\n")
+	if title != "Mira Host Only Test Course tutor" {
+		t.Errorf("title %q", title)
+	}
+	_, text, ok := strings.Cut(ins, "\n\n## This course: Host Only Test Course\n\n")
+	if !ok || !strings.Contains(text, "say-so.\n\n# Scheduler notes") {
+		t.Errorf("instructions lack the course's teacher text: %q", ins)
+	}
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	var resp struct {
+		Result struct {
+			Tools []struct{ Name, Description string }
+		}
+	}
+	line := send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if err := json.Unmarshal(line, &resp); err != nil {
+		t.Fatalf("bad frame %q: %v", line, err)
+	}
+	desc := ""
+	for _, tl := range resp.Result.Tools {
+		if tl.Name == "show" {
+			desc = tl.Description
+		}
+	}
+	for _, p := range []string{"ps", "pstree", "top -b -n1", "cat /proc/*", "uptime", "pidstat", "mpstat"} {
+		if !strings.Contains(desc, "`"+p+"`") {
+			t.Errorf("show description lacks %q: %q", p, desc)
+		}
+	}
+}
+
+// A server that started without a course says to restart, also when the course that appeared is broken.
+func TestMCPNoCourseThenBrokenCourse(t *testing.T) {
+	home := installCopy(t)
+	send := startMCP(t, Options{}, "--context", "ctx1")
+	if err := os.CopyFS(filepath.Join(home, "courses", "alpha", "content"), os.DirFS("../testdata/courses/beta")); err != nil {
+		t.Fatal(err)
+	}
+	setCurrent(t, home, "alpha")
+	_, errMsg := readCourse(t, send)
+	if !strings.Contains(errMsg, "restart mira mcp") || strings.Contains(errMsg, "broken") {
+		t.Errorf("err %q", errMsg)
+	}
+}
+
 func setCurrent(t *testing.T, home, id string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(home, "current"), []byte(id+"\n"), 0o644); err != nil {
@@ -700,5 +764,44 @@ func TestDownloadClientBoundsHeadersNotBody(t *testing.T) {
 	}
 	if _, err := get(context.Background(), srv.URL+"/stalled"); err == nil || !strings.Contains(err.Error(), "timeout awaiting response headers") {
 		t.Errorf("stalled headers: %v", err)
+	}
+}
+
+func TestCourseCheckCommand(t *testing.T) {
+	t.Setenv("MIRA_LAB_HOME", "")
+	t.Setenv("HOME", t.TempDir())
+	code, out, errs := runApp(Options{}, "course", "check", "../testdata/courses/hostonly")
+	if want := "OK hostonly 0.1.0: 1 lab, teacher yes, allowlist 7, exporters host, dashboards 1\n"; code != 0 || out != want {
+		t.Errorf("code=%d out=%q err=%q", code, out, errs)
+	}
+	code, out, _ = runApp(Options{}, "course", "check", "../testdata/courses/v020")
+	if want := "OK v020 0.1.0: 1 lab, teacher no, allowlist 0, exporters legacy, dashboards 0\n"; code != 0 || out != want {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+	if code, out, errs := runApp(Options{}, "course", "check", "../testdata/courses/badmatch"); code != 2 || out != "" ||
+		!strings.Contains(errs, "does not match") {
+		t.Errorf("code=%d out=%q err=%q", code, out, errs)
+	}
+}
+
+func TestRunEmbeddedContent(t *testing.T) {
+	t.Setenv("MIRA_LAB_HOME", t.TempDir())
+	o := testOptions()
+	o.Course.Content = fstest.MapFS{
+		"course.yaml": {Data: []byte("id: fix\ntitle: Fix\nversion: 1.0.0\nteacher: t.md\n")},
+		"t.md":        {Data: []byte("Teach.")},
+	}
+	o.Course.Dashboards = fstest.MapFS{"x.json": {Data: []byte("{}")}}
+	cat, err := openCatalog(o, os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := cat.Courses[0]; c.Teacher != "Teach." || c.Dashboards == nil {
+		t.Errorf("course = %+v", c)
+	}
+	o.Course.Content = fstest.MapFS{"course.yaml": {Data: []byte("id: other\ntitle: O\nversion: 1.0.0\n")}}
+	code, _, errs := runApp(o, "course", "list")
+	if code != 2 || !strings.Contains(errs, `app.Course.Content: id "other" does not match "fix"`) {
+		t.Errorf("code=%d stderr=%q", code, errs)
 	}
 }

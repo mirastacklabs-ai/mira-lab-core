@@ -11,6 +11,7 @@ Available Commands:
   lab         Start, check and stop course labs
   mcp         Serve the lab tutor over MCP (stdio) for an AI harness
   version     Print the mira version
+  vm          Create and stop the Colima VM the labs run in (macOS)
 
 Flags:
   -h, --help   help for mira

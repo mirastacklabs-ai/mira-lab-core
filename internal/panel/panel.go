@@ -10,18 +10,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"mime"
 	"net"
 	"net/http"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/course"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/telemetry"
 )
 
 //go:embed static
@@ -39,6 +43,9 @@ type Backend interface {
 	// Resume starts a lab and replays its earlier tasks (same code path as `mira course resume`); it returns the
 	// task the learner lands on. It is long-running.
 	Resume(ctx context.Context, labID string) (string, error)
+	// Dashboard says what the lab view can frame: whether the Topology dashboard exists, and else the uid of the
+	// course's first dashboard ("" = none).
+	Dashboard() (topology bool, uid string)
 }
 
 // EngineBackend adapts a lab.Engine.
@@ -79,6 +86,43 @@ func (b EngineBackend) Course() (*course.Map, error) {
 func (b EngineBackend) Resume(ctx context.Context, labID string) (string, error) {
 	b.E.Telemetry.Enabled = true // like `lab start` without --no-telemetry; only Start reads it
 	return b.E.Resume(ctx, labID)
+}
+
+// Dashboard implements Backend. The Topology dashboard exists only with the legacy telemetry or the swd exporter.
+func (b EngineBackend) Dashboard() (bool, string) {
+	if telemetry.LegacySwd(b.E.Telemetry.Exporters) {
+		return true, ""
+	}
+	return false, firstDashboardUID(b.E.Telemetry.Dashboards)
+}
+
+// dashboardUID is what may go into the frame's URL path.
+var dashboardUID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+
+// firstDashboardUID is the uid of the first *.json file, in name order, that has a usable one.
+func firstDashboardUID(fsys fs.FS) string {
+	if fsys == nil {
+		return ""
+	}
+	uid := ""
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".json") {
+			return err
+		}
+		data, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return err
+		}
+		var doc struct {
+			UID string `json:"uid"`
+		}
+		if json.Unmarshal(data, &doc) != nil || !dashboardUID.MatchString(doc.UID) {
+			return nil
+		}
+		uid = doc.UID
+		return fs.SkipAll
+	})
+	return uid
 }
 
 type server struct {
@@ -227,7 +271,12 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "reading the lab status", "status_failed", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, d)
+	topology, uid := s.b.Dashboard()
+	writeJSON(w, http.StatusOK, struct {
+		*lab.StatusDoc
+		TopologyDashboard bool   `json:"topology_dashboard"`
+		Dashboard         string `json:"dashboard,omitempty"`
+	}{d, topology, uid})
 }
 
 func (s *server) course(w http.ResponseWriter, r *http.Request) {

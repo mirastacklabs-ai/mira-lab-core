@@ -145,13 +145,21 @@ func copyDir(ctx context.Context, src string, dst *os.Root, maxBytes int64) erro
 	return nil
 }
 
-// cleanName refuses absolute paths, any "..", and the characters '\', ':' and NUL, then cleans name.
-func cleanName(name string) (string, error) {
-	if name == "" || strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\:\x00") ||
+// safeName refuses absolute paths, any "..", and the characters '\' and NUL, then cleans name.
+func safeName(name string) (string, error) {
+	if name == "" || strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\\x00") ||
 		slices.Contains(strings.Split(name, "/"), "..") {
 		return "", fmt.Errorf("unsafe path %q in the archive", name)
 	}
 	return path.Clean(name), nil
+}
+
+// cleanName is safeName for a path that is installed, which may hold no ':' either.
+func cleanName(name string) (string, error) {
+	if strings.Contains(name, ":") {
+		return "", fmt.Errorf("unsafe path %q in the archive", name)
+	}
+	return safeName(name)
 }
 
 // walkTar calls fn for every entry of the .tar.gz file, with its cleaned name. Anything that is not a regular file or
@@ -188,7 +196,7 @@ func walkTar(ctx context.Context, file string, maxBytes int64, fn func(name stri
 		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir {
 			return special(h.Name)
 		}
-		name, err := cleanName(h.Name)
+		name, err := safeName(h.Name)
 		if err != nil {
 			return err
 		}
@@ -210,10 +218,14 @@ func extractTar(ctx context.Context, file string, dst *os.Root, maxBytes int64) 
 	b := newBudget(maxBytes)
 	tops := map[string]bool{} // top-level name -> is a directory
 	manifest := false
+	var colons []string
 	err := walkTar(ctx, file, maxBytes, func(name string, h *tar.Header, _ io.Reader) error {
 		top, _, nested := strings.Cut(name, "/")
 		tops[top] = tops[top] || nested || h.Typeflag == tar.TypeDir
 		manifest = manifest || name == "course.yaml"
+		if strings.Contains(name, ":") {
+			colons = append(colons, name)
+		}
 		if h.Typeflag == tar.TypeReg {
 			return b.take(h.Size)
 		}
@@ -230,11 +242,22 @@ func extractTar(ctx context.Context, file string, dst *os.Root, maxBytes int64) 
 			}
 		}
 	}
-	b = newBudget(maxBytes)
-	return walkTar(ctx, file, maxBytes, func(name string, h *tar.Header, r io.Reader) error {
+	// installed returns the path below the course root of an archive name that is copied.
+	installed := func(name string) (string, bool) {
 		rel, ok := strings.CutPrefix(name, prefix)
 		parts := strings.Split(rel, "/")
-		if !ok || !slices.Contains(allowed, parts[0]) || slices.Contains(parts, ".git") {
+		return rel, ok && slices.Contains(allowed, parts[0]) && !slices.Contains(parts, ".git")
+	}
+	for _, name := range colons {
+		if _, ok := installed(name); ok {
+			_, err := cleanName(name)
+			return err
+		}
+	}
+	b = newBudget(maxBytes)
+	return walkTar(ctx, file, maxBytes, func(name string, h *tar.Header, r io.Reader) error {
+		rel, ok := installed(name)
+		if !ok {
 			return nil
 		}
 		if h.Typeflag == tar.TypeDir {

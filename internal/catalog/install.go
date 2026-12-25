@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,7 +31,10 @@ type Installer struct {
 	Now         func() time.Time                                             // nil = time.Now
 	MaxBytes    int64                                                        // 0 = 256 MiB
 	Warn        io.Writer                                                    // nil = discard
+	BodyTimeout time.Duration                                                // one download, body included; 0 = 10 min
 }
+
+const defaultBodyTimeout = 10 * time.Minute
 
 // Result is what Add installed.
 type Result struct {
@@ -140,7 +144,7 @@ func (i Installer) Add(ctx context.Context, src Source) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Course: loadInstalled(i.Layout, m.ID), Previous: previous}, nil
+	return Result{Course: loadInstalled(i.Layout, m.ID, i.CoreVersion), Previous: previous}, nil
 }
 
 func (i Installer) now() time.Time {
@@ -148,6 +152,41 @@ func (i Installer) now() time.Time {
 		return i.Now()
 	}
 	return time.Now()
+}
+
+// Check validates a course source exactly as Add would and installs nothing; it needs no Layout. The course is read
+// from a temporary copy that is gone on return: its Dashboards are nil and the files of its Labs cannot be read.
+func (i Installer) Check(ctx context.Context, src Source) (*Course, error) {
+	if src.Kind == URL {
+		if err := checkHTTPS(src.Ref); err != nil {
+			return nil, err
+		}
+	}
+	if err := refuseRdmaSource(src); err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp("", "mira-check-*")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	staging := filepath.Join(tmp, "content")
+	if err := os.Mkdir(staging, 0o755); err != nil {
+		return nil, err
+	}
+	if err := i.stage(ctx, src, staging); err != nil {
+		return nil, err
+	}
+	m, err := i.validate(staging)
+	if err != nil {
+		return nil, err
+	}
+	co := loadContent(staging, m.ID, i.CoreVersion)
+	if co.Err != nil {
+		return nil, co.Err
+	}
+	co.Source, co.Dashboards = recorded(src), nil
+	return co, nil
 }
 
 // recorded is the source as saved and shown: a URL without its credentials.
@@ -171,7 +210,7 @@ func (i Installer) stage(ctx context.Context, src Source, staging string) error 
 	case Tarball:
 		return extractTar(ctx, src.Ref, root, i.maxBytes())
 	case URL:
-		file, err := i.download(ctx, src.Ref)
+		file, err := i.download(ctx, src.Ref, filepath.Dir(staging))
 		if err != nil {
 			return err
 		}
@@ -181,8 +220,10 @@ func (i Installer) stage(ctx context.Context, src Source, staging string) error 
 	return fmt.Errorf("unknown source kind %d", src.Kind)
 }
 
-// download saves url to a temporary file below courses/ and returns its path.
-func (i Installer) download(ctx context.Context, url string) (string, error) {
+// download saves url to a temporary file in dir and returns its path.
+func (i Installer) download(ctx context.Context, url, dir string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(i.BodyTimeout, defaultBodyTimeout))
+	defer cancel()
 	get := i.Get
 	if get == nil {
 		get = HTTPSGet(nil)
@@ -192,7 +233,7 @@ func (i Installer) download(ctx context.Context, url string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = body.Close() }()
-	f, err := os.CreateTemp(i.Layout.courses(), ".staging-*.tar.gz")
+	f, err := os.CreateTemp(dir, ".staging-*.tar.gz")
 	if err != nil {
 		return "", err
 	}
@@ -207,11 +248,15 @@ func (i Installer) download(ctx context.Context, url string) (string, error) {
 // validate applies the rules of Open, the core: constraint and the built-in id to the staged tree.
 func (i Installer) validate(staging string) (*labspec.CourseManifest, error) {
 	m, err := labspec.LoadCourseManifest(os.DirFS(staging))
-	if err != nil {
+	var fields *labspec.FieldError
+	if err != nil && (m == nil || !errors.As(err, &fields)) {
 		return nil, err
 	}
-	// Before the labs: a course for a newer core may use lab.yaml keys this one does not know.
+	// Before the fields and the labs: a course for a newer core may use values and lab.yaml keys this one does not know.
 	if err := i.checkCore(m); err != nil {
+		return nil, err
+	}
+	if err != nil {
 		return nil, err
 	}
 	if m.ID == i.EmbeddedID {
@@ -283,8 +328,8 @@ func (i Installer) swap(id, staging string) (previous string, err error) {
 	}
 	if err := os.Rename(staging, content); err != nil {
 		if old != "" {
-			if back := os.Rename(old, content); back != nil {
-				return "", errors.Join(err, fmt.Errorf("the previous install is left in %s: %w", old, back))
+			if failed := i.restore(old, content, err); failed != nil {
+				return "", failed
 			}
 			remove()
 		}
@@ -293,6 +338,27 @@ func (i Installer) swap(id, staging string) (previous string, err error) {
 	}
 	remove()
 	return previous, nil
+}
+
+// restore moves the previous install old back to content after the swap failed with cause; nil means it is back. If it
+// cannot, the install is kept beside content, where the next add does not sweep it.
+func (i Installer) restore(old, content string, cause error) error {
+	back := os.Rename(old, content)
+	if back == nil {
+		return nil
+	}
+	kept, err := os.MkdirTemp(filepath.Dir(content), "content.previous-*")
+	if err == nil {
+		err = os.Rename(old, filepath.Join(kept, "content"))
+	}
+	if err != nil {
+		return errors.Join(cause, back, fmt.Errorf("the previous install is left in %s, which the next add deletes: %w", old, err))
+	}
+	var link *os.LinkError
+	if errors.As(back, &link) { // its paths name the directory the install has left
+		back = link.Err
+	}
+	return errors.Join(cause, fmt.Errorf("the previous install is kept in %s: %w", filepath.Join(kept, "content"), back))
 }
 
 func installedVersion(content string) string {

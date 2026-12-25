@@ -1,0 +1,6 @@
+# The only image built from this context is cmd/mira-host-exporter/Dockerfile: send just what it compiles.
+*
+!go.mod
+!go.sum
+!cmd/mira-host-exporter
+!internal/hostexporter

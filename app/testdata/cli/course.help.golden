@@ -6,6 +6,7 @@ Usage:
 
 Available Commands:
   add         Install or upgrade a course
+  check       Validate a course without installing it
   export      Export a progress summary (markdown or JSON)
   forget      Delete recorded progress for a lab (or for all labs)
   list        List the installed courses
@@ -15,7 +16,7 @@ Available Commands:
   use         Select the current course
 
 Flags:
-      --context string   docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)
+      --context string   docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira)
       --course string    course to act on (default: the current one)
   -h, --help             help for course
       --json             emit JSON

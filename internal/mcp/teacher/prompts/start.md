@@ -1,4 +1,4 @@
-Start or resume my Mira RDMA course.
+Start or resume my Mira course.
 
 Current state:
 

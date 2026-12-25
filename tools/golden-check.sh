@@ -13,6 +13,19 @@ rdma=$1
 base=$2
 cd "$(dirname "$0")/.."
 
+# Packages whose rdma goldens are retired, so neither loop below looks at them.
+# hostexporter: rewritten as a generic /proc and cgroup exporter; the RDMA collectors were deleted, so their fixtures
+# have no consumer. Its testdata is now core's own.
+retired=(hostexporter)
+
+is_retired() { # <path containing internal/<package>/testdata/>
+  local p
+  for p in "${retired[@]}"; do
+    case $1 in *internal/"$p"/testdata/*) return 0 ;; esac
+  done
+  return 1
+}
+
 n=0
 checked=$'\n' # every core path that has been compared with its source
 check() { # <path in rdma at base> <path in core>
@@ -51,6 +64,7 @@ done < <(find internal/*/testdata/labs -type f 2>/dev/null)
 # Every testdata file of the moved packages (ibfab stays in rdma).
 files=$(git -C "$rdma" ls-tree -r --name-only "$base" -- cli/internal)
 while IFS= read -r src; do
+  if is_retired "$src"; then continue; fi
   case $src in
     cli/internal/ibfab/*) continue ;;
     cli/internal/labspec/testdata/*) check "$src" "${src#cli/internal/}" ;;
@@ -60,6 +74,7 @@ done <<<"$files"
 
 # No file may sit in a copied testdata directory without a source; test data of core's own lives elsewhere.
 while IFS= read -r f; do
+  if is_retired "$f"; then continue; fi
   case $checked in
     *$'\n'"$f"$'\n'*) ;;
     *)
@@ -69,4 +84,4 @@ while IFS= read -r f; do
   esac
 done < <(find labspec/testdata internal/*/testdata ! -type d)
 
-echo "OK golden-check: $n files identical"
+echo "OK golden-check: $n files identical (retired: ${retired[*]})"

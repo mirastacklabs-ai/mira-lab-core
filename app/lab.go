@@ -27,7 +27,7 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 	var dockerContext string
 	var noColor bool
 	root := &cobra.Command{Use: "lab", Short: "Start, check and stop course labs"}
-	root.PersistentFlags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)")
+	root.PersistentFlags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira)")
 	root.PersistentFlags().BoolVar(&noColor, "no-color", false, "disable colored output")
 
 	// engine is built per command run so flags and the environment are read late.
@@ -41,7 +41,11 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 		if err != nil {
 			return nil, err
 		}
-		c, err := activeOrCurrent(cat, dockerContextFor(dockerContext, os.Getenv))
+		ctx, err := dockerContextFor(dockerContext, os.Getenv)
+		if err != nil {
+			return nil, err
+		}
+		c, err := activeOrCurrent(cat, ctx)
 		if err == nil {
 			err = usable(c)
 		}
@@ -64,7 +68,7 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return signals(func(ctx context.Context) error { return f(ctx, e) })
+			return signals(func(ctx context.Context) error { return hintElsewhere(f(ctx, e), e.Context) })
 		}
 	}
 
@@ -120,6 +124,7 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			noteContextFallback(st.err)
 			e.Telemetry.Enabled = !noTelemetry // only start enables it; verify never does (D66)
 			if err := signals(func(ctx context.Context) error { return e.Start(ctx, l.ID, name) }); err != nil {
 				return err
@@ -206,7 +211,7 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return signals(func(ctx context.Context) error { return e.Stop(ctx, force) })
+			return signals(func(ctx context.Context) error { return hintElsewhere(e.Stop(ctx, force), e.Context) })
 		}}
 	stop.Flags().BoolVar(&force, "force", false, "clear the state and files even if destroying the lab fails")
 

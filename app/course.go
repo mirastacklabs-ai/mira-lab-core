@@ -75,18 +75,26 @@ func (b engineBackend) ActiveLab() (string, error) {
 }
 func (b engineBackend) Confirm(p string) bool { return b.Engine.Confirm != nil && b.Engine.Confirm(p) }
 
+func (b engineBackend) RedoTask(ctx context.Context, task string) error {
+	return hintElsewhere(b.Engine.RedoTask(ctx, task), b.Context)
+}
+
 // newCourse builds the `mira course` command tree on the real engine.
 func newCourse(o Options, st streams, tty bool) *cobra.Command {
 	var dockerContext string
 	var noColor bool
-	backend := func(courseID, name string, onActive bool) (courseBackend, string, error) {
+	backend := func(courseID, name string, onActive, docker bool) (courseBackend, string, error) {
 		cat, err := openCatalog(o, os.Getenv)
 		if err != nil {
 			return nil, "", err
 		}
 		var c, active *catalog.Course
+		var ctx string
 		if onActive {
-			if active, err = courseForActive(cat, dockerContextFor(dockerContext, os.Getenv)); err != nil {
+			if ctx, err = dockerContextFor(dockerContext, os.Getenv); err != nil {
+				return nil, "", err
+			}
+			if active, err = courseForActive(cat, ctx); err != nil {
 				return nil, "", err
 			}
 		}
@@ -97,7 +105,7 @@ func newCourse(o Options, st streams, tty bool) *cobra.Command {
 				if err != nil {
 					return nil, "", err
 				}
-				if a := st.ActiveIn(dockerContextFor(dockerContext, os.Getenv)); a != nil {
+				if a := st.ActiveIn(ctx); a != nil {
 					return nil, "", fmt.Errorf("--course %s disagrees with the active lab %s/%s", courseID, a.Course, a.Lab)
 				}
 				return nil, "", fmt.Errorf("--course %s disagrees with the active course %s", courseID, active.ID)
@@ -121,21 +129,27 @@ func newCourse(o Options, st streams, tty bool) *cobra.Command {
 		if err != nil {
 			return nil, "", err
 		}
-		e, err := newEngine(o, c, st, dockerContext, tty && !noColor)
+		var e *lab.Engine
+		if docker {
+			e, err = newEngine(o, c, st, dockerContext, tty && !noColor)
+		} else { // progress only: docker may be missing or hung
+			e, err = engineOn(o, c, st, "", tty && !noColor)
+		}
 		if err != nil {
 			return nil, "", err
 		}
 		return engineBackend{e, cat, c}, name, nil
 	}
 	return newCourseWith(st, newCourseManage(o, st), backend, func(root *cobra.Command) {
-		root.PersistentFlags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)")
+		root.PersistentFlags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira)")
 		root.PersistentFlags().BoolVar(&noColor, "no-color", false, "disable colored output")
 	})
 }
 
 // backendFunc builds the backend of the course with courseID ("" = the current one), or, when lab is given, of that
-// lab's course; it returns the lab's plain id. With onActive the course of the active lab, if any, is the one.
-type backendFunc func(courseID, lab string, onActive bool) (courseBackend, string, error)
+// lab's course; it returns the lab's plain id. With onActive the course of the active lab, if any, is the one. Without
+// docker the backend only reads and changes recorded progress.
+type backendFunc func(courseID, lab string, onActive, docker bool) (courseBackend, string, error)
 
 // newCourseWith builds the command tree on backend; manage are the commands on the installed courses.
 func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, flags func(*cobra.Command)) *cobra.Command {
@@ -150,9 +164,9 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 		return f(ctx)
 	}
 	// runOn builds the backend of the selected course (onActive: of the active lab's) and runs f.
-	runOn := func(onActive bool, f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
+	runOn := func(onActive, docker bool, f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
 		return func(_ *cobra.Command, args []string) error {
-			b, _, err := backend(courseID, "", onActive)
+			b, _, err := backend(courseID, "", onActive, docker)
 			if err != nil {
 				return err
 			}
@@ -160,7 +174,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 		}
 	}
 	run := func(f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
-		return runOn(false, f)
+		return runOn(false, false, f)
 	}
 	// progressMap is the curriculum map of the backend's course.
 	progressMap := func(b courseBackend) (course.Map, *course.Progress, error) {
@@ -205,7 +219,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 			if len(args) == 1 {
 				name = args[0]
 			}
-			b, id, err := backend(courseID, name, false)
+			b, id, err := backend(courseID, name, false, true)
 			if err != nil {
 				return err
 			}
@@ -230,7 +244,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 	resume.Flags().BoolVar(&noTelemetry, "no-telemetry", false, "do not add the VictoriaMetrics and Grafana nodes")
 
 	redo := &cobra.Command{Use: "redo <task>", Short: "Reset the active lab and redo a task from a clean state", Args: cobra.ExactArgs(1),
-		RunE: runOn(true, func(ctx context.Context, b courseBackend, args []string) error { return b.RedoTask(ctx, args[0]) })}
+		RunE: runOn(true, true, func(ctx context.Context, b courseBackend, args []string) error { return b.RedoTask(ctx, args[0]) })}
 
 	export := &cobra.Command{Use: "export", Short: "Export a progress summary (markdown or JSON)", Args: cobra.NoArgs,
 		RunE: run(func(_ context.Context, b courseBackend, _ []string) error {
@@ -267,7 +281,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 					qualified = id // names its course, like resume
 				}
 			}
-			b, labID, err := backend(courseID, qualified, false)
+			b, labID, err := backend(courseID, qualified, false, false)
 			if err != nil {
 				return err
 			}
@@ -374,7 +388,7 @@ func downloadClient(d time.Duration) *http.Client {
 	return &http.Client{Transport: t}
 }
 
-// newCourseManage builds the commands on the installed courses: list, add, use and remove.
+// newCourseManage builds the commands on courses: list, add, use, remove and check.
 func newCourseManage(o Options, st streams) []*cobra.Command {
 	out := st.out
 	installer := func(layout catalog.Layout) catalog.Installer {
@@ -491,7 +505,38 @@ func newCourseManage(o Options, st streams) []*cobra.Command {
 	remove.Flags().BoolVar(&purge, "purge", false, "also delete the recorded progress")
 	remove.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
 
-	return []*cobra.Command{list, add, use, remove}
+	check := &cobra.Command{Use: "check <dir|file.tar.gz|https-url|name>", Short: "Validate a course without installing it", Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			src, err := catalog.ParseSource(args[0], os.Stat)
+			if err != nil {
+				return err
+			}
+			return signals(func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, downloadDeadline)
+				defer cancel()
+				c, err := installer(catalog.Layout{}).Check(ctx, src)
+				if err != nil {
+					return err
+				}
+				return writeChecked(out, c)
+			})
+		}}
+
+	return []*cobra.Command{list, add, use, remove, check}
+}
+
+// writeChecked prints what `course check` found in a valid course.
+func writeChecked(out io.Writer, c *catalog.Course) error {
+	labs, teacher := "labs", "no"
+	if len(c.Labs) == 1 {
+		labs = "lab"
+	}
+	if c.Teacher != "" {
+		teacher = "yes"
+	}
+	_, err := fmt.Fprintf(out, "OK %s %s: %d %s, teacher %s, allowlist %d, exporters %s, dashboards %d\n", c.ID, c.Version,
+		len(c.Labs), labs, teacher, len(c.Allowlist), cmp.Or(strings.Join(c.Exporters, ","), "legacy"), c.NumDashboards)
+	return err
 }
 
 // courseRow is one course of `mira course list`.

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"os/exec"
@@ -31,8 +32,9 @@ type Docker struct {
 }
 
 var (
-	_ Exec = (*Docker)(nil)
-	_ Clab = (*Docker)(nil)
+	_ Exec     = (*Docker)(nil)
+	_ ArgvExec = (*Docker)(nil)
+	_ Clab     = (*Docker)(nil)
 )
 
 func (d *Docker) args(a ...string) []string {
@@ -44,30 +46,69 @@ func (d *Docker) args(a ...string) []string {
 
 // Run implements Exec. The command runs under `timeout` inside the container so it dies with its deadline.
 func (d *Docker) Run(ctx context.Context, container, cmd string, timeout time.Duration) (string, int, error) {
+	var out, errb bytes.Buffer
+	exit, err := d.exec(ctx, container, []string{"sh", "-c", cmd}, timeout, &out, &errb, errb.String)
+	return out.String(), exit, err
+}
+
+// maxOutput bounds what RunArgv keeps of a command's output.
+const maxOutput = 1 << 20
+
+// capped keeps the first maxOutput bytes written to it and drops the rest, so the command is never blocked.
+type capped struct {
+	buf bytes.Buffer // not embedded: its ReadFrom would get round Write
+	cut bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	n := len(p)
+	if room := maxOutput - c.buf.Len(); n > room {
+		p, c.cut = p[:room], true
+	}
+	_, _ = c.buf.Write(p)
+	return n, nil
+}
+
+func (c *capped) String() string { return c.buf.String() }
+
+// RunArgv implements ArgvExec, under `timeout` like Run.
+func (d *Docker) RunArgv(ctx context.Context, container string, argv []string, timeout time.Duration) (string, int, error) {
+	var out, errb capped
+	exit, err := d.exec(ctx, container, argv, timeout, &out, &errb, errb.String)
+	s := out.String()
+	if out.cut {
+		s += "\n[output truncated at 1 MiB]"
+	}
+	return s, exit, err
+}
+
+// exec runs command in container; stderr returns what was written to errw.
+func (d *Docker) exec(ctx context.Context, container string, command []string, timeout time.Duration,
+	out, errw io.Writer, stderr func() string) (int, error) {
 	secs := strconv.Itoa(int(math.Ceil(timeout.Seconds())))
 	cctx, cancel := context.WithTimeout(ctx, timeout+5*time.Second) // backstop if the container itself hangs
 	defer cancel()
-	c := exec.CommandContext(cctx, "docker", d.args("exec", container, "timeout", "-k", "2", secs, "sh", "-c", cmd)...)
-	var out, errb bytes.Buffer
-	c.Stdout, c.Stderr = &out, &errb
+	args := append([]string{"exec", container, "timeout", "-k", "2", secs}, command...)
+	c := exec.CommandContext(cctx, "docker", d.args(args...)...)
+	c.Stdout, c.Stderr = out, errw
 	c.WaitDelay = 2 * time.Second
 	err := c.Run()
 	var ee *exec.ExitError
 	switch {
 	case err == nil:
-		return out.String(), 0, nil
+		return 0, nil
 	case ctx.Err() != nil:
-		return out.String(), -1, ctx.Err()
+		return -1, ctx.Err()
 	case errors.Is(cctx.Err(), context.DeadlineExceeded):
-		return out.String(), -1, fmt.Errorf("timed out after %s", timeout)
+		return -1, fmt.Errorf("timed out after %s", timeout)
 	case errors.As(err, &ee) && (ee.ExitCode() == 124 || ee.ExitCode() == 137):
-		return out.String(), -1, fmt.Errorf("timed out after %s", timeout)
-	case errors.As(err, &ee) && isDockerError(errb.String()):
-		return out.String(), -1, fmt.Errorf("docker exec failed: %s", strings.TrimSpace(errb.String()))
+		return -1, fmt.Errorf("timed out after %s", timeout)
+	case errors.As(err, &ee) && isDockerError(stderr()):
+		return -1, fmt.Errorf("docker exec failed: %s", strings.TrimSpace(stderr()))
 	case errors.As(err, &ee):
-		return out.String(), ee.ExitCode(), nil
+		return ee.ExitCode(), nil
 	default:
-		return out.String(), -1, err
+		return -1, err
 	}
 }
 

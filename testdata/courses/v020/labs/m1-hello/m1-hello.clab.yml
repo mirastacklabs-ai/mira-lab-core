@@ -1,0 +1,4 @@
+name: m1-hello
+topology:
+  nodes:
+    n1: {kind: linux, image: "alpine:3.21"}

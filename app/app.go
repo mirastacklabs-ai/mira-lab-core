@@ -31,6 +31,8 @@ type Course struct {
 	Dashboards fs.FS  // Grafana dashboard JSON files at the FS root; nil = none
 	// Images is env name -> image ref for containerlab; "{version}" = this build's semver tag, else "edge".
 	Images map[string]string
+	// Content is the optional course root (course.yaml, teacher/, dashboards/); nil = none.
+	Content fs.FS
 }
 
 // Build is the course binary's ldflags metadata. Empty fields print as "dev", "none", "unknown".
@@ -105,20 +107,26 @@ func newRoot(o Options, p probe.Probe, st streams, tty bool) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.SetOut(out)
-	root.AddCommand(newDoctor(o, p, out, tty), newVersion(o, out), newLab(o, st, tty), newCourse(o, st, tty), newMCP(o, st))
+	resetContextLookups()
+	root.AddCommand(newDoctor(o, p, st, tty), newVersion(o, out), newLab(o, st, tty), newCourse(o, st, tty), newMCP(o, st), newVM(o, st))
 	root.AddCommand(newGenDocs(root))
 	return root
 }
 
-func newDoctor(o Options, p probe.Probe, out io.Writer, tty bool) *cobra.Command {
+func newDoctor(o Options, p probe.Probe, st streams, tty bool) *cobra.Command {
+	out := st.out
 	var asJSON, noColor bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check whether this machine can run the labs",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			rep := doctor.Run(p)
+			rep := doctor.RunChecks(p, doctor.ChecksFor(currentVMNeeds(o)))
 			addCourses(&rep, o)
+			// A context that cannot be checked is for the lab commands to report; doctor's checks do not use it.
+			if _, err := dockerContextFor("", os.Getenv); err == nil {
+				noteContextFallback(st.err)
+			}
 			var err error
 			if asJSON {
 				err = doctor.WriteJSON(out, rep)
@@ -151,6 +159,20 @@ func newVersion(o Options, out io.Writer) *cobra.Command {
 			return err
 		},
 	}
+}
+
+// currentVMNeeds is what the current course needs of the lab VM; nil without a course that says so. A catalog that
+// cannot be read is reported by the courses row, not here.
+func currentVMNeeds(o Options) *labspec.VMNeeds {
+	cat, err := openCatalog(o, os.Getenv)
+	if err != nil {
+		return nil
+	}
+	c, err := cat.Current()
+	if err != nil {
+		return nil
+	}
+	return c.VM
 }
 
 // addCourses adds the `courses` row when courses are installed: are they usable, and made for this core version?

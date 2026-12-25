@@ -18,6 +18,12 @@ type Exec interface {
 	Run(ctx context.Context, container, cmd string, timeout time.Duration) (stdout string, exit int, err error)
 }
 
+// ArgvExec runs a command inside a container without a shell, for commands a learner's tutor chose.
+type ArgvExec interface {
+	// RunArgv executes argv in container. Exit and err are as for Exec.Run; stdout is cut after 1 MiB.
+	RunArgv(ctx context.Context, container string, argv []string, timeout time.Duration) (stdout string, exit int, err error)
+}
+
 // Container describes one lab node container.
 type Container struct {
 	Name  string
@@ -46,22 +52,27 @@ var (
 	describe = regexp.MustCompile(`-\d+-g[0-9a-f]+(-dirty)?$`)
 )
 
-// ResolveContext picks the docker context: flag, MIRA_DOCKER_CONTEXT, then colima-mira[-amd64] on darwin.
-// An empty result means "use the current context".
-func ResolveContext(flag string, getenv func(string) string, goos string) string {
+// ResolveContext picks the docker context: flag, MIRA_DOCKER_CONTEXT, then on darwin core's own VM
+// (colima-mira-lab[-amd64]) if exists says that context is there, else colima-mira[-amd64] as in v0.2.0.
+// A nil exists means none is there. An empty result means "use the current context".
+func ResolveContext(flag string, getenv func(string) string, goos string, exists func(string) bool) string {
 	if flag != "" {
 		return flag
 	}
 	if v := getenv("MIRA_DOCKER_CONTEXT"); v != "" {
 		return v
 	}
-	if goos == "darwin" {
-		if getenv("MIRA_ARCH") == "x86_64" {
-			return "colima-mira-amd64"
-		}
-		return "colima-mira"
+	if goos != "darwin" {
+		return ""
 	}
-	return ""
+	suffix := ""
+	if getenv("MIRA_ARCH") == "x86_64" {
+		suffix = "-amd64"
+	}
+	if lab := "colima-mira-lab" + suffix; exists != nil && exists(lab) {
+		return lab
+	}
+	return "colima-mira" + suffix
 }
 
 // ReleaseTag returns version without "v" if it names a release, else "" (dev builds, commits after a tag, snapshots).
@@ -87,13 +98,18 @@ func Images(tmpl map[string]string, version string, getenv func(string) string) 
 	return out
 }
 
+// amd64VM reports whether the context is an emulated x86_64 lab VM, rdma's or core's.
+func amd64VM(dockerContext string) bool {
+	return dockerContext == "colima-mira-amd64" || dockerContext == "colima-mira-lab-amd64"
+}
+
 // PortSpeed returns the simulated switch port speed in Mb/s (plan D26): MIRA_PORT_SPEED if set, else 200 on the
-// x86_64 lab VM (QEMU, colima-mira-amd64), else 1000.
+// x86_64 lab VM (QEMU, colima-mira[-lab]-amd64), else 1000.
 func PortSpeed(dockerContext string, getenv func(string) string) string {
 	if v := getenv("MIRA_PORT_SPEED"); v != "" {
 		return v
 	}
-	if dockerContext == "colima-mira-amd64" {
+	if amd64VM(dockerContext) {
 		return "200"
 	}
 	return "1000"
@@ -108,12 +124,12 @@ const (
 )
 
 // TimeScale returns the DCQCN time scale S (plan D49): MIRA_DCQCN_TIME_SCALE if set, else the per-arch constant
-// (x86_64 lab VM = colima-mira-amd64, else arm64 / current context).
+// (x86_64 lab VM, see amd64VM; else arm64 / current context).
 func TimeScale(dockerContext string, getenv func(string) string) string {
 	if v := getenv("MIRA_DCQCN_TIME_SCALE"); v != "" {
 		return v
 	}
-	if dockerContext == "colima-mira-amd64" {
+	if amd64VM(dockerContext) {
 		return timeScaleAmd64
 	}
 	return timeScaleArm64
@@ -132,7 +148,7 @@ func StallMs(dockerContext string, getenv func(string) string) string {
 	if v := getenv("MIRA_DCQCN_STALL_MS"); v != "" {
 		return v
 	}
-	if dockerContext == "colima-mira-amd64" {
+	if amd64VM(dockerContext) {
 		return stallMsAmd64
 	}
 	return stallMsArm64

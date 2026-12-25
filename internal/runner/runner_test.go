@@ -3,9 +3,13 @@
 package runner
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -24,7 +28,7 @@ func TestResolveContext(t *testing.T) {
 		{"linux current", "", "linux", map[string]string{"MIRA_ARCH": "x86_64"}, ""},
 	}
 	for _, c := range cases {
-		if got := ResolveContext(c.flag, env(c.env), c.goos); got != c.want {
+		if got := ResolveContext(c.flag, env(c.env), c.goos, nil); got != c.want {
 			t.Errorf("%s: got %q want %q", c.name, got, c.want)
 		}
 	}
@@ -74,6 +78,8 @@ func TestClabRunPassesDeclaredImagesOnly(t *testing.T) {
 func TestPortSpeed(t *testing.T) {
 	cases := []struct{ name, ctx, override, want string }{
 		{"amd64 VM", "colima-mira-amd64", "", "200"},
+		{"core amd64 VM", "colima-mira-lab-amd64", "", "200"},
+		{"core arm64 VM", "colima-mira-lab", "", "1000"},
 		{"arm64 VM", "colima-mira", "", "1000"},
 		{"current context", "", "", "1000"},
 		{"other context", "colima", "", "1000"},
@@ -90,6 +96,7 @@ func TestPortSpeed(t *testing.T) {
 func TestTimeScale(t *testing.T) {
 	cases := []struct{ name, ctx, override, want string }{
 		{"amd64 VM", "colima-mira-amd64", "", timeScaleAmd64},
+		{"core amd64 VM", "colima-mira-lab-amd64", "", timeScaleAmd64},
 		{"arm64 VM", "colima-mira", "", timeScaleArm64},
 		{"current context", "", "", timeScaleArm64},
 		{"override", "colima-mira-amd64", "40", "40"},
@@ -104,6 +111,7 @@ func TestTimeScale(t *testing.T) {
 func TestStallMs(t *testing.T) {
 	cases := []struct{ name, ctx, override, want string }{
 		{"amd64 VM", "colima-mira-amd64", "", "185"},
+		{"core amd64 VM", "colima-mira-lab-amd64", "", "185"},
 		{"arm64 VM", "colima-mira", "", "0"},
 		{"current context", "", "", "0"},
 		{"override", "colima-mira-amd64", "100", "100"},
@@ -138,5 +146,64 @@ func TestArgsAndParse(t *testing.T) {
 	}
 	if len(parseContainers("")) != 0 {
 		t.Error("empty output should yield no containers")
+	}
+}
+
+func TestResolveContextCompat(t *testing.T) {
+	yes := func(string) bool { return true }
+	no := func(string) bool { return false }
+	x86 := map[string]string{"MIRA_ARCH": "x86_64"}
+	cases := []struct {
+		name, flag, goos string
+		env              map[string]string
+		exists           func(string) bool
+		want             string
+	}{
+		{"flag", "x", "darwin", nil, yes, "x"},
+		{"env", "", "darwin", map[string]string{"MIRA_DOCKER_CONTEXT": "y"}, yes, "y"},
+		{"v0.2.0 default", "", "darwin", nil, no, "colima-mira"},
+		{"core VM", "", "darwin", nil, yes, "colima-mira-lab"},
+		{"core VM amd64", "", "darwin", x86, yes, "colima-mira-lab-amd64"},
+		{"v0.2.0 amd64", "", "darwin", x86, no, "colima-mira-amd64"},
+		{"only the other arch exists", "", "darwin", x86, func(n string) bool { return n == "colima-mira-lab" }, "colima-mira-amd64"},
+		{"nil exists", "", "darwin", nil, nil, "colima-mira"},
+		{"linux", "", "linux", nil, yes, ""},
+	}
+	for _, c := range cases {
+		if got := ResolveContext(c.flag, env(c.env), c.goos, c.exists); got != c.want {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// stubDocker puts a docker on PATH that runs script.
+func stubDocker(t *testing.T, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestRunArgvNoShell(t *testing.T) {
+	stubDocker(t, `for a in "$@"; do echo "[$a]"; done; exit 3`)
+	out, exit, err := (&Docker{Context: "c"}).RunArgv(context.Background(), "clab-a-n1", []string{"ps", "-o", "a b;id"}, time.Minute)
+	want := "[--context]\n[c]\n[exec]\n[clab-a-n1]\n[timeout]\n[-k]\n[2]\n[60]\n[ps]\n[-o]\n[a b;id]\n"
+	if err != nil || exit != 3 || out != want {
+		t.Errorf("out %q exit %d err %v", out, exit, err)
+	}
+}
+
+func TestShowOutputCapped(t *testing.T) {
+	const note = "\n[output truncated at 1 MiB]"
+	stubDocker(t, `head -c 3000000 /dev/zero; exit 1`)
+	out, exit, err := (&Docker{}).RunArgv(context.Background(), "n", []string{"cat", "x"}, time.Minute)
+	if err != nil || exit != 1 || len(out) != 1<<20+len(note) || !strings.HasSuffix(out, note) {
+		t.Errorf("len %d exit %d err %v", len(out), exit, err)
+	}
+	stubDocker(t, `head -c 1048576 /dev/zero`)
+	if out, _, err := (&Docker{}).RunArgv(context.Background(), "n", []string{"cat", "x"}, time.Minute); err != nil || len(out) != 1<<20 {
+		t.Errorf("exactly 1 MiB: len %d err %v", len(out), err)
 	}
 }

@@ -12,7 +12,7 @@ untouched: it keeps its own engine and does not consume core. Course repos built
 | From clab-mira-rdma | To mira-lab-core |
 |---|---|
 | `cli/cmd/mira` (command tree) | `app/` (public: `Run`, `Main`, `Options`) + `cmd/mira` |
-| `cli/cmd/mira-host-exporter`, `cli/cmd/mira-mcp-it` | `cmd/` |
+| `cli/cmd/mira-host-exporter`, `cli/cmd/mira-mcp-it` | `cmd/` (the host exporter was rewritten generic in C2) |
 | `cli/internal/labspec` | `labspec/` (public: the lab format) |
 | `cli/internal/{lab,course,panel,mcp,runner,probe,doctor,telemetry,topodash,hostexporter}` | `internal/` |
 | `vm/colima` | Not copied in C0; core gets its own VM profiles in C2 (F4) |
@@ -33,14 +33,14 @@ untouched: it keeps its own engine and does not consume core. Course repos built
 ## 4. Course Manifest (new, F4)
 
 ```yaml
-# course.yaml at the course repo root
+# course.yaml at the course repo root; teacher, show_allowlist, vm and telemetry are optional
 id: memory
 title: Linux Memory
 version: 0.1.0
 core: ">=0.2.0"              # mira-lab-core compatibility
 requires: [compute]          # advisory, like lab requires:
 vm:
-  profile: default           # or a named profile shipped by core
+  profile: default           # core ships only this one
   memory_gib: 6
   swap_gib: 2
   modules: []                # kernel modules the course needs
@@ -51,9 +51,20 @@ show_allowlist:              # read-only commands the tutor may run
   - "vmstat"
   - "free"
 telemetry:
-  exporters: [host]          # host | swd | custom image
+  exporters: [host]          # host | swd
   dashboards: dashboards/
 ```
+
+Rules:
+
+- Every key added since v0.2.0 is optional and validated only when present; absent means the v0.2.0 behaviour, and
+  unknown keys stay ignored. A course valid on v0.2.0 runs unchanged.
+- `vm.profile: default` is the stock Colima Ubuntu kernel in core's own VMs (`mira-lab`, `mira-lab-amd64`), made by
+  `mira vm up`.
+- `show_allowlist` entries name a command of core's registry and can only narrow it: the name alone admits all the
+  registry does; with more words the line is exactly those; a final `...` admits further registry arguments;
+  `cat /proc/*` is one or more `/proc` or cgroup files. `show` runs without a shell.
+- Custom exporter images are parked: no course needs one yet.
 
 ## 5. Lab Format (unchanged from clab-mira-rdma)
 

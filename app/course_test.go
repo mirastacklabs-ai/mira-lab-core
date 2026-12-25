@@ -96,7 +96,7 @@ func courseFixture(t *testing.T) *fakeBackend {
 func runCourse(t *testing.T, b *fakeBackend, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	c := newCourseWith(streams{out: &out}, nil, func(_, name string, _ bool) (courseBackend, string, error) { return b, name, nil }, nil)
+	c := newCourseWith(streams{out: &out}, nil, func(_, name string, _, _ bool) (courseBackend, string, error) { return b, name, nil }, nil)
 	c.SetOut(&out)
 	c.SetArgs(args)
 	err := c.Execute()
@@ -495,5 +495,23 @@ func TestForgetPromptNamesTheCourse(t *testing.T) {
 		if err != nil || b.asked != c.asked || out != c.result {
 			t.Errorf("%v: asked %q out %q err %v", c.args, b.asked, out, err)
 		}
+	}
+}
+
+func TestEngineHostExporterImageIsCoreVersion(t *testing.T) {
+	old := readBuildInfo
+	t.Cleanup(func() { readBuildInfo = old })
+	readBuildInfo = func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Main: debug.Module{Path: "example.com/course"},
+			Deps: []*debug.Module{{Path: coreModule, Version: "v0.3.0"}}}, true
+	}
+	t.Setenv("MIRA_LAB_HOME", filepath.Join(t.TempDir(), "home"))
+	t.Setenv("MIRA_HOST_EXPORTER_IMAGE", "")
+	e, err := newEngine(Options{Build: Build{Version: "v9.0.0"}}, nil, streams{}, "ctx", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "ghcr.io/mirastacklabs-ai/mira-host-exporter:0.3.0"; e.Telemetry.HostImage != want {
+		t.Errorf("HostImage %q, want %q", e.Telemetry.HostImage, want)
 	}
 }
