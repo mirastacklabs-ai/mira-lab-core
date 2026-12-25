@@ -1,11 +1,13 @@
 # mira-lab-core — Engineering Plan
 
 ## 1. Purpose
+
 The shared platform behind every Mira course: the `mira` CLI, lab engine,
 lab panel, course tracker, MCP tutor, telemetry and lab VM profiles.
 It is extracted from clab-mira-rdma v1.1.1. Course repos hold content only.
 
 ## 2. Origin (what moves from clab-mira-rdma)
+
 | From clab-mira-rdma | To mira-lab-core |
 |---|---|
 | `cli/cmd/mira`, `cli/cmd/mira-host-exporter`, `cli/cmd/mira-mcp-it` | `cmd/` |
@@ -14,6 +16,7 @@ It is extracted from clab-mira-rdma v1.1.1. Course repos hold content only.
 | Stays in clab-mira-rdma | `labs/`, `gui/grafana/dashboards`, `swd`, `rp`, `traffic`, `images`, `cli/cmd/mira-ibfab`, `internal/ibfab` |
 
 ## 3. Required Core Changes (blockers for any second course)
+
 | ID | Change | Why (code evidence) |
 |---|---|---|
 | F1 | Load labs at runtime: embedded FS + `os.DirFS($MIRA_HOME/courses/<id>/labs)`; `mira course add/list/remove` | `labs/embed.go` compiles labs into the binary |
@@ -25,6 +28,7 @@ It is extracted from clab-mira-rdma v1.1.1. Course repos hold content only.
 | F7 | Panel: course switcher, per-course branding | Panel shows one curriculum |
 
 ## 4. Course Manifest (new, F4)
+
 ```yaml
 # course.yaml at the course repo root
 id: memory
@@ -49,7 +53,8 @@ telemetry:
 ```
 
 ## 5. Lab Format (unchanged from clab-mira-rdma)
-```
+
+```text
 labs/m<N>-<slug>/
 ├── lab.yaml                       # id, module, title, summary, topology, requires,
 │                                  # telemetry, ready, tasks, checks (+hints), solution
@@ -60,18 +65,22 @@ labs/m<N>-<slug>/
 ├── m<N>-<slug>.clab.yml
 └── m<N>-<slug>.clab.yml.annotations.json
 ```
+
 Rules:
+
 - Folder names start with `m` and modules are `M<n>` (`course.moduleNum`).
 - Faults live in topology `exec:` until F6 ships.
 - Every check has hints. Every solution step is tagged with `task:` (needed by Resume).
 
 ## 6. Integrity Model
+
 | Mode | Where | Trust |
 |---|---|---|
 | Practice | Local VM | Learner can read solutions and edit progress.json. For learning only |
 | Graded | Hosted runner (later) | Solutions and progress kept server-side. Only this mode is used for grades |
 
 ## 7. Milestones
+
 | Milestone | Scope | Exit criteria |
 |---|---|---|
 | C0 | Extract core; clab-mira-rdma consumes it; Go module rename | RDMA `make smoke-all` green, no visible behaviour change |
@@ -82,6 +91,7 @@ Rules:
 | C5 | Hosted runner (graded mode) | Separate plan |
 
 ## 8. Risks
+
 | Risk | Mitigation |
 |---|---|
 | Extraction breaks published RDMA v1.1.1 | C0 is a pure move; golden tests (topodash, telemetry) must stay byte-identical |

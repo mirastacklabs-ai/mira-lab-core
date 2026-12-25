@@ -12,3 +12,9 @@
 
 # OS / editor
 .DS_Store
+
+# Build outputs and local scratch
+bin/
+dist/
+*.test
+.superpowers/
