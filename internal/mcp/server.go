@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/allowlist"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/course"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
 )
@@ -59,15 +60,34 @@ func ReportProgress(ctx context.Context, line string) {
 	}
 }
 
-type tutor struct {
-	b Backend
+// Tutor is what one course adds to the server. The zero value is a server without a course.
+type Tutor struct {
+	Title        string         // course title; "" = no course
+	Instructions string         // course teacher text; "" = none
+	Allowlist    allowlist.List // course patterns; Builtin is always added
 }
 
-// NewServer builds the tutor server around b.
-func NewServer(b Backend, version string) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "mira", Title: "Mira RDMA tutor", Version: version},
-		&mcp.ServerOptions{Instructions: instructions()})
-	t := &tutor{b: b}
+type tutor struct {
+	b     Backend
+	allow allowlist.List // course patterns of `show`
+}
+
+// NewServer builds the tutor server around b for the course t describes.
+func NewServer(b Backend, version string, c Tutor) *mcp.Server {
+	title, text := "Mira tutor", instructions()
+	if c.Title != "" {
+		title = "Mira " + c.Title + " tutor"
+	}
+	if c.Instructions != "" {
+		heading := "## This course"
+		if c.Title != "" {
+			heading += ": " + c.Title
+		}
+		text += "\n\n" + heading + "\n\n" + strings.TrimSpace(c.Instructions)
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "mira", Title: title, Version: version},
+		&mcp.ServerOptions{Instructions: text})
+	t := &tutor{b: b, allow: c.Allowlist}
 	t.addTools(s)
 	t.addResources(s)
 	t.addPrompts(s)

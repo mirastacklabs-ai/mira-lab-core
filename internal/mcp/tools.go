@@ -21,7 +21,7 @@ const errDemoNotAsked = "demonstrations run only when the learner asks; ask them
 type noInput struct{}
 
 type labInfoInput struct {
-	Lab  string `json:"lab" jsonschema:"lab id or module alias, for example m3-pfc-lossless or m3"`
+	Lab  string `json:"lab" jsonschema:"lab id or module alias, for example m3"`
 	Part string `json:"part" jsonschema:"readme, tasks, teacher or real-vs-modelled"`
 }
 
@@ -35,8 +35,8 @@ type hintInput struct {
 }
 
 type showInput struct {
-	Node string `json:"node" jsonschema:"lab node name, for example h1 or r1"`
-	Cmd  string `json:"cmd" jsonschema:"one read-only command, for example: rdma statistic show"`
+	Node string `json:"node" jsonschema:"lab node name, for example n1"`
+	Cmd  string `json:"cmd" jsonschema:"one read-only command, for example: cat /root/results/<file>"`
 }
 
 type metricsInput struct {
@@ -203,12 +203,11 @@ func (t *tutor) addTools(s *mcp.Server) {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "show", Annotations: ann(true, false, false),
-		Description: "Run one read-only command on a lab node: `mira-cli show ...`, `rdma statistic|link|dev|res show`, " +
-			"`mira-dcb ... show`, `ip [-s -d -j] link|addr|route|neigh show`, `ethtool -S <if>`, `tc -s qdisc|class|filter show`, " +
-			"`mira-cli ... --help`, `cat` of one or more files in /root/results, and the bare ib tools (ibstat, ibnetdiscover, sminfo, iblinkinfo, ibroute, ibv_devinfo). " +
-			"No pipes, redirects or shell syntax. Nothing here changes the lab."},
+		Description: "Run one read-only command on a lab node. It must match one of these patterns: " +
+			patternList(withBuiltin(t.allow)) + ". In a pattern, a path with * matches one file name and a final ... " +
+			"admits further plain arguments. No pipes, redirects or shell syntax. Nothing here changes the lab."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in showInput) (*mcp.CallToolResult, any, error) {
-			argv, err := ParseReadOnly(in.Cmd)
+			argv, err := ParseReadOnly(in.Cmd, t.allow)
 			if err != nil {
 				return nil, nil, err
 			}

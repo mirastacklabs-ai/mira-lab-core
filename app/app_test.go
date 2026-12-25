@@ -173,6 +173,47 @@ func TestMCPCommandServesInitialize(t *testing.T) {
 	}
 }
 
+// serverTitle is the title the server gives on initialize.
+func serverTitle(t *testing.T, line []byte) string {
+	t.Helper()
+	var resp struct {
+		Result struct {
+			ServerInfo   struct{ Title string } `json:"serverInfo"`
+			Instructions string
+		}
+	}
+	if err := json.Unmarshal(line, &resp); err != nil {
+		t.Fatalf("bad frame %q: %v", line, err)
+	}
+	return resp.Result.ServerInfo.Title + "\n" + resp.Result.Instructions
+}
+
+func TestMCPServesCourseTutor(t *testing.T) {
+	installCopy(t, "alpha", "hostonly")
+	got := serverTitle(t, mcpSession(t, Options{}, "--context", "ctx1", "--course", "hostonly")(mcpInit))
+	title, ins, _ := strings.Cut(got, "\n")
+	if title != "Mira Host Only Test Course tutor" {
+		t.Errorf("title %q", title)
+	}
+	if !strings.Contains(ins, "## This course: Host Only Test Course\n\n# Scheduler notes") {
+		t.Errorf("instructions lack the course's teacher text: %q", ins)
+	}
+}
+
+// A server that started without a course says to restart, also when the course that appeared is broken.
+func TestMCPNoCourseThenBrokenCourse(t *testing.T) {
+	home := installCopy(t)
+	send := startMCP(t, Options{}, "--context", "ctx1")
+	if err := os.CopyFS(filepath.Join(home, "courses", "alpha", "content"), os.DirFS("../testdata/courses/beta")); err != nil {
+		t.Fatal(err)
+	}
+	setCurrent(t, home, "alpha")
+	_, errMsg := readCourse(t, send)
+	if !strings.Contains(errMsg, "restart mira mcp") || strings.Contains(errMsg, "broken") {
+		t.Errorf("err %q", errMsg)
+	}
+}
+
 func setCurrent(t *testing.T, home, id string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(home, "current"), []byte(id+"\n"), 0o644); err != nil {

@@ -64,7 +64,7 @@ func newMCP(o Options, st streams) *cobra.Command {
 			ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			t := &sdk.IOTransport{Reader: io.NopCloser(c.InOrStdin()), Writer: nopWriteCloser{out}}
-			return mcp.NewServer(b, o.Build.withDefaults().Version).Run(ctx, t)
+			return mcp.NewServer(b, o.Build.withDefaults().Version, bound.tutor()).Run(ctx, t)
 		},
 	}
 	cmd.Flags().StringVar(&courseID, "course", "", "course to serve when no lab is active (default: the current one)")
