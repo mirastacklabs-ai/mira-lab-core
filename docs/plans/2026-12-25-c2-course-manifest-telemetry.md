@@ -230,7 +230,7 @@ type TelemetryConfig struct{ /* unchanged */ Exporters []string; HostImage strin
   - `TestPort`: new rows for 13010 and 13011; old rows unchanged.
   - `TestStartHostOnlyInjectsExporter` (engine, fake clab): `Engine{Telemetry: {Enabled: true, Exporters: ["host"], …}}` starting hostonly's lab → the deployed topology has the exporter node; with the v020 lab (`telemetry: false`) → the deployed topology is byte-identical to the source.
 - [ ] **Step 2: Run** `make … go-test PKG='./internal/telemetry ./internal/lab'`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `app/engine.go` sets `Exporters`, `Dashboards` from `catalog.Course` and `HostImage` from `HostExporterImage(o.Build.Version, os.Getenv)`.
+- [ ] **Step 3: Implement.** `app/engine.go` sets `Exporters`, `Dashboards` from `catalog.Course` and `HostImage` from `HostExporterImage(coreVersion(o.Build.withDefaults(), readBuildInfo), os.Getenv)`: the core version, since `o.Build.Version` is the course's in a course binary.
 - [ ] **Step 4: Run** `make … go-test go-lint` and `tools/golden-check.sh RDMA 5a4552a`. Expected: `ok`, `OK`.
 - [ ] **Step 5: Commit** the files: `telemetry: per-course exporters (host, swd) and course dashboards; legacy path unchanged`.
 

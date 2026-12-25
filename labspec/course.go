@@ -182,7 +182,12 @@ func (m *CourseManifest) validateOptional(fsys fs.FS) error {
 			}
 		}
 		if t.Dashboards != "" {
-			p, err := checkDashboards(fsys, t.Dashboards)
+			// With swd, mira generates topology.json itself and would overwrite the course's.
+			reserved := ""
+			if slices.Contains(t.Exporters, "swd") {
+				reserved = "topology.json"
+			}
+			p, err := checkDashboards(fsys, t.Dashboards, reserved)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("telemetry.dashboards: %w", err))
 			}
@@ -249,7 +254,7 @@ func checkTeacher(fsys fs.FS, p string) (string, error) {
 }
 
 // checkDashboards checks every *.json file at or below dir, which is what telemetry copies. Other files are not used.
-func checkDashboards(fsys fs.FS, dir string) (string, error) {
+func checkDashboards(fsys fs.FS, dir, reserved string) (string, error) {
 	clean, info, err := coursePath(fsys, dir)
 	if err != nil {
 		return "", err
@@ -268,6 +273,8 @@ func checkDashboards(fsys fs.FS, dir string) (string, error) {
 			return fmt.Errorf("%q is a link or special file", name)
 		case !strings.HasSuffix(name, ".json"):
 			return nil
+		case d.Name() == reserved:
+			return fmt.Errorf("%q: the name %s is reserved with the swd exporter", name, reserved)
 		case seen[d.Name()]:
 			return fmt.Errorf("%q: two dashboards have this file name", name)
 		}

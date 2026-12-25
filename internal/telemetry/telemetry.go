@@ -39,6 +39,8 @@ const (
 	exporterHost = "host"
 	exporterSwd  = "swd"
 
+	nodeKind = "linux" // containerlab kind of the appended nodes
+
 	hostExporterRepo = "ghcr.io/mirastacklabs-ai/mira-host-exporter"
 
 	vmNode      = "vm"
@@ -78,7 +80,7 @@ func LegacySwd(exporters []string) bool {
 }
 
 // HostExporterImage is the host exporter image of this build: MIRA_HOST_EXPORTER_IMAGE if set, else the release tag
-// of version, else "latest".
+// of version (the mira-lab-core version, not the course's), else "latest".
 func HostExporterImage(version string, getenv func(string) string) string {
 	if v := getenv("MIRA_HOST_EXPORTER_IMAGE"); v != "" {
 		return v
@@ -134,7 +136,7 @@ func Inject(o Options) (Result, error) {
 	swd, host := LegacySwd(o.Exporters), slices.Contains(o.Exporters, exporterHost)
 	extra := nodeOptions{}
 	if o.Exporters != nil {
-		extra.kind = "linux"
+		extra.kind = nodeKind
 	}
 	if host {
 		extra.hostImage = o.HostImage
@@ -246,7 +248,7 @@ func AppendNodes(topo []byte, grafanaPort int) ([]byte, []Target, error) {
 
 // nodeOptions is what a course with declared exporters adds to the appended nodes; the zero value is the legacy path.
 type nodeOptions struct {
-	kind      string // kind of the appended nodes; "" leaves it to topology.defaults
+	kind      string // kind of the appended nodes; "" leaves it to topology.defaults.kind, if that is set
 	hostImage string // "" = no HostNode
 }
 
@@ -268,6 +270,15 @@ func appendNodes(topo []byte, grafanaPort int, o nodeOptions) ([]byte, []Target,
 		return nil, nil, fmt.Errorf("top-level prefix %q is not supported: mira expects container names clab-<lab>-<node>; remove the prefix key", v.Value)
 	}
 	defaults, kinds, groups := mapGet(top, "defaults"), mapGet(top, "kinds"), mapGet(top, "groups")
+	if o.hostImage != "" {
+		if err := checkSidecarInheritance(defaults, kinds, groups); err != nil {
+			return nil, nil, err
+		}
+	}
+	// containerlab rejects a node without a kind, and a course topology need not set defaults.kind.
+	if v := mapGet(defaults, "kind"); o.kind == "" && (v == nil || v.Value == "") {
+		o.kind = nodeKind
+	}
 	var targets []Target
 	for i := 0; i+1 < len(nodes.Content); i += 2 {
 		name := nodes.Content[i].Value
@@ -315,13 +326,14 @@ func appendNodes(topo []byte, grafanaPort int, o nodeOptions) ([]byte, []Target,
 	)
 	if o.hostImage != "" {
 		// No ports: VictoriaMetrics reaches it over the lab network, and it is never published to the host.
+		// Its own cmd (the exporter's default address) keeps a default cmd of the course away from the entrypoint.
 		nodes.Content = append(nodes.Content, scalar(HostNode), mustNode(map[string]any{
 			"image": o.hostImage,
+			"cmd":   "--listen=:" + strconv.Itoa(HostPort),
 			"binds": []string{"/proc:/host/proc:ro", "/sys:/host/sys:ro"},
-		}, "image", "binds"))
+		}, "image", "cmd", "binds"))
 	}
 	if o.kind != "" {
-		// containerlab rejects a node without a kind, and a course topology need not set defaults.kind.
 		for i := added + 1; i < len(nodes.Content); i += 2 {
 			nodes.Content[i].Content = append([]*yaml.Node{scalar("kind"), scalar(o.kind)}, nodes.Content[i].Content...)
 		}
@@ -336,6 +348,32 @@ func appendNodes(topo []byte, grafanaPort int, o nodeOptions) ([]byte, []Target,
 		return nil, nil, err
 	}
 	return buf.Bytes(), targets, nil
+}
+
+// checkSidecarInheritance refuses topology-wide ports and binds: containerlab would give them to HostNode too (it
+// merges binds, and an empty list on the node does not override), publishing the exporter or mounting course paths.
+func checkSidecarInheritance(defaults, kinds, groups *yaml.Node) error {
+	kind := mapGet(kinds, nodeKind)
+	sources := map[string]*yaml.Node{"topology.defaults": defaults, "topology.kinds." + nodeKind: kind}
+	for _, n := range []*yaml.Node{defaults, kind} {
+		if g := mapGet(n, "group"); g != nil {
+			sources["topology.groups."+g.Value] = mapGet(groups, g.Value)
+		}
+	}
+	var found []string
+	for name, n := range sources {
+		for _, key := range []string{"ports", "binds"} {
+			if v := mapGet(n, key); v != nil && len(v.Content) > 0 {
+				found = append(found, name+"."+key)
+			}
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	sort.Strings(found)
+	return fmt.Errorf("%s would be inherited by the %s node; set ports and binds on the nodes that need them",
+		strings.Join(found, ", "), HostNode)
 }
 
 // resolveImage resolves a node's image the containerlab way: node, then its group, then its kind (the kind itself

@@ -217,6 +217,16 @@ func TestCourseManifestRejectsPaths(t *testing.T) {
 	}
 }
 
+func TestCourseManifestReservesTopologyDashboard(t *testing.T) {
+	for _, file := range []string{"d/topology.json", "d/sub/topology.json"} {
+		files := map[string]string{file: "{}"}
+		wantField(t, manifestFS("telemetry: {exporters: [host, swd], dashboards: d}\n", files), "topology.json")
+		if _, err := LoadCourseManifest(manifestFS("telemetry: {exporters: [host], dashboards: d}\n", files)); err != nil {
+			t.Errorf("%s without swd: %v", file, err)
+		}
+	}
+}
+
 func TestCourseManifestRejectsAllowlist(t *testing.T) {
 	wantField(t, manifestFS(`show_allowlist: ["sh -c id"]`, nil), "show_allowlist[0]")
 }

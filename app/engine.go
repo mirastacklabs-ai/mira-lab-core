@@ -26,7 +26,7 @@ func newEngine(o Options, c *catalog.Course, st streams, dockerContext string, c
 	var progress *course.File
 	var images map[string]string // an installed course pins its refs in its topology files
 	tel := lab.TelemetryConfig{Getenv: os.Getenv,
-		HostImage: telemetry.HostExporterImage(o.Build.withDefaults().Version, os.Getenv)}
+		HostImage: telemetry.HostExporterImage(coreVersion(o.Build.withDefaults(), readBuildInfo), os.Getenv)}
 	var fresh func() ([]*labspec.Lab, error)
 	if c != nil {
 		id, labs, tel.Dashboards, tel.Exporters = c.ID, c.Labs, c.Dashboards, c.Exporters

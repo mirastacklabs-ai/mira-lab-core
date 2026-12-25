@@ -356,3 +356,68 @@ func TestHostExporterImage(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyNodeKindOnlyWithoutDefault(t *testing.T) {
+	for topo, want := range map[string]int{
+		"name: x\ntopology:\n  nodes:\n    a: {kind: linux, image: alpine}\n":                              2,
+		"name: x\ntopology:\n  defaults: {kind: linux}\n  nodes:\n    a: {image: alpine}\n":                0,
+		"name: x\ntopology:\n  defaults: {image: alpine}\n  nodes:\n    a: {kind: linux, image: alpine}\n": 2,
+	} {
+		out, _, err := AppendNodes([]byte(topo), 13000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Topology struct {
+				Nodes map[string]struct{ Kind string }
+			}
+		}
+		if err := yaml.Unmarshal(out, &doc); err != nil {
+			t.Fatal(err)
+		}
+		got := 0
+		for _, n := range []string{"vm", "grafana"} {
+			if doc.Topology.Nodes[n].Kind == "linux" {
+				got++
+			}
+		}
+		if got != want {
+			t.Errorf("%d nodes with a kind, want %d:\n%s", got, want, out)
+		}
+	}
+}
+
+func TestHostSidecarIsolation(t *testing.T) {
+	inject := func(t *testing.T, head string) (string, error) {
+		t.Helper()
+		dir := t.TempDir()
+		topo := "name: x\ntopology:\n" + head + "  nodes:\n    a: {kind: linux, image: alpine}\n"
+		if err := os.WriteFile(filepath.Join(dir, "t.clab.yml"), []byte(topo), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Inject(Options{Dir: dir, Topology: "t.clab.yml", Lab: "x", Exporters: []string{"host"}, HostImage: "r/x:1"}); err != nil {
+			return "", err
+		}
+		return read(t, dir, "t.clab.yml"), nil
+	}
+	for name, c := range map[string]struct{ head, want string }{
+		"default ports": {"  defaults:\n    ports: [\"9102:9102\"]\n", "topology.defaults.ports"},
+		"kind ports":    {"  kinds:\n    linux:\n      ports: [\"9102:9102\"]\n", "topology.kinds.linux.ports"},
+		"default binds": {"  defaults:\n    binds: [\"/tmp:/x\"]\n", "topology.defaults.binds"},
+		"group ports":   {"  defaults: {group: g}\n  groups:\n    g:\n      ports: [\"9102:9102\"]\n", "topology.groups.g.ports"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := inject(t, c.head); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want %s", err, c.want)
+			}
+		})
+	}
+	// cmd is overridden by the sidecar's own, so a course may set a default.
+	out, err := inject(t, "  defaults: {cmd: sleep infinity}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "cmd: --listen=:9102") {
+		t.Errorf("sidecar has no cmd of its own:\n%s", out)
+	}
+}
