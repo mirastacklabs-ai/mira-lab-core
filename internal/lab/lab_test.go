@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/course"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/runner"
 	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
@@ -749,5 +750,73 @@ func TestEveryRunUsesAFreshDir(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(h.e.dir("mira-t0-fixture")); len(ents) != 0 {
 		t.Errorf("stop must remove every run dir: %v", ents)
+	}
+}
+
+// courseEngine turns the harness engine into the engine of the fixture course id, with progress below the home.
+func courseEngine(t *testing.T, h *harness, id string) {
+	t.Helper()
+	labs, err := labspec.LoadCourse(os.DirFS("../../testdata/courses/"+id+"/labs"), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.e.Labs, h.e.Course = labs, id
+	h.e.Progress = &course.File{Path: filepath.Join(h.e.Home, "courses", id, "progress.json")}
+}
+
+func TestStartRecordsCourse(t *testing.T) {
+	h := newHarness(t)
+	courseEngine(t, h, "beta")
+	if err := h.e.Start(context.Background(), "m1-hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	st, err := h.e.Store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := st.ActiveIn("ctx")
+	if a == nil || a.Course != "beta" || a.Name != "mira-beta-m1-hello" {
+		t.Fatalf("active = %+v", a)
+	}
+	p, err := h.e.Progress.Load()
+	if err != nil || p.Labs["m1-hello"] == nil {
+		t.Errorf("beta progress: %v %v", p, err)
+	}
+	if _, err := os.Stat(filepath.Join(h.e.Home, "courses", "alpha", "progress.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("alpha progress: %v", err)
+	}
+}
+
+func TestDefaultNameWithoutCourseUnchanged(t *testing.T) {
+	h := newHarness(t)
+	if err := h.e.Start(context.Background(), h.e.Labs[0].ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if want := "mira-" + h.e.Labs[0].ID; len(h.clab.deployed) != 1 || h.clab.deployed[0] != want {
+		t.Errorf("deployed %v, want %s", h.clab.deployed, want)
+	}
+}
+
+func TestActiveRefusesOtherCourse(t *testing.T) {
+	h := newHarness(t)
+	courseEngine(t, h, "beta")
+	if err := h.e.Start(context.Background(), "m1-hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	courseEngine(t, h, "alpha")
+	_, _, err := h.e.Check(context.Background(), "")
+	if !errors.Is(err, ErrOtherCourse) || !strings.Contains(err.Error(), "beta/m1-hello") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Start re-reads the labs under the engine lock, so a course removed or upgraded meanwhile is never deployed stale.
+func TestStartUsesFreshLabs(t *testing.T) {
+	h := newHarness(t)
+	courseEngine(t, h, "beta")
+	h.e.Fresh = func() ([]*labspec.Lab, error) { return nil, errors.New("course beta is not installed") }
+	err := h.e.Start(context.Background(), "m1-hello", "")
+	if err == nil || !strings.Contains(err.Error(), "not installed") || len(h.clab.deployed) != 0 {
+		t.Errorf("err = %v, deployed %v", err, h.clab.deployed)
 	}
 }

@@ -139,27 +139,6 @@ func TestRunVersionDefaults(t *testing.T) {
 	}
 }
 
-func TestEngineImagesUseBuildVersion(t *testing.T) {
-	t.Setenv("MIRA_LAB_HOME", t.TempDir())
-	for _, k := range []string{"MIRA_HOST_IMAGE", "MIRA_SWITCH_IMAGE", "MIRA_IBSIM_IMAGE"} {
-		t.Setenv(k, "")
-	}
-	e, err := newEngine(Options{Build: Build{Version: "v1.2.3"}}, io.Discard, "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := e.Exec.(*runner.Docker)
-	for _, c := range []struct{ got, want string }{
-		{d.HostImage, runner.HostImage("v1.2.3", os.Getenv)},
-		{d.SwitchImage, runner.SwitchImage("v1.2.3", os.Getenv)},
-		{d.IbsimImage, runner.IbsimImage("v1.2.3", os.Getenv)},
-	} {
-		if c.got != c.want {
-			t.Errorf("image %q, want %q", c.got, c.want)
-		}
-	}
-}
-
 func TestEngineRefusesRdmaLayout(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("MIRA_LAB_HOME", home)

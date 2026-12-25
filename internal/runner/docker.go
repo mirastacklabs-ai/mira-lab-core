@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,13 +23,11 @@ import (
 type Docker struct {
 	Context   string // docker context; empty = current
 	ClabImage string
-	HostImage string // passed to the clab container as MIRA_HOST_IMAGE
+	Images    map[string]string // passed to the clab container as -e NAME=ref (the images the course declares)
 
-	SwitchImage string // passed to the clab container as MIRA_SWITCH_IMAGE
-	IbsimImage  string // passed to the clab container as MIRA_IBSIM_IMAGE
-	PortSpeed   string // passed to the clab container as MIRA_PORT_SPEED
-	StallMs     string // passed to the clab container as MIRA_DCQCN_STALL_MS (ACK stall allowance of the R_min floor, plan D58)
-	TimeScale   string // passed to the clab container as MIRA_DCQCN_TIME_SCALE (DCQCN time scale S, plan D49)
+	PortSpeed string // passed to the clab container as MIRA_PORT_SPEED
+	StallMs   string // passed to the clab container as MIRA_DCQCN_STALL_MS (ACK stall allowance of the R_min floor, plan D58)
+	TimeScale string // passed to the clab container as MIRA_DCQCN_TIME_SCALE (DCQCN time scale S, plan D49)
 }
 
 var (
@@ -81,22 +81,28 @@ func isDockerError(stderr string) bool {
 	return false
 }
 
+// clabArgs is the `docker run` command line of one containerlab call.
+func (d *Docker) clabArgs(cname, dir string, args []string) []string {
+	a := []string{"run", "--rm", "--name", cname, "--privileged", "--network", "host", "--pid", "host"}
+	for _, k := range slices.Sorted(maps.Keys(d.Images)) {
+		a = append(a, "-e", k+"="+d.Images[k])
+	}
+	a = append(a,
+		"-e", "MIRA_PORT_SPEED="+d.PortSpeed,
+		"-e", "MIRA_DCQCN_TIME_SCALE="+d.TimeScale,
+		"-e", "MIRA_DCQCN_STALL_MS="+d.StallMs,
+		"-v", "/var/run/docker.sock:/var/run/docker.sock",
+		"-v", dir+":"+dir, "-w", dir, d.ClabImage, "containerlab")
+	return append(a, args...)
+}
+
 // clabRun runs `containerlab args...` in a named clab container with dir mounted at the same path. On timeout or
 // cancellation the container is removed, so nothing keeps deploying behind our back.
 func (d *Docker) clabRun(ctx context.Context, limit time.Duration, dir, lab string, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cname := "mira-clab-" + lab + "-" + randHex()
-	a := []string{"run", "--rm", "--name", cname, "--privileged", "--network", "host", "--pid", "host",
-		"-e", "MIRA_HOST_IMAGE=" + d.HostImage,
-		"-e", "MIRA_SWITCH_IMAGE=" + d.SwitchImage,
-		"-e", "MIRA_IBSIM_IMAGE=" + d.IbsimImage,
-		"-e", "MIRA_PORT_SPEED=" + d.PortSpeed,
-		"-e", "MIRA_DCQCN_TIME_SCALE=" + d.TimeScale,
-		"-e", "MIRA_DCQCN_STALL_MS=" + d.StallMs,
-		"-v", "/var/run/docker.sock:/var/run/docker.sock",
-		"-v", dir + ":" + dir, "-w", dir, d.ClabImage, "containerlab"}
-	c := exec.CommandContext(ctx, "docker", d.args(append(a, args...)...)...)
+	c := exec.CommandContext(ctx, "docker", d.args(d.clabArgs(cname, dir, args)...)...)
 	c.Cancel = func() error { return c.Process.Signal(syscall.SIGTERM) }
 	c.WaitDelay = 5 * time.Second
 	out, err := c.CombinedOutput()

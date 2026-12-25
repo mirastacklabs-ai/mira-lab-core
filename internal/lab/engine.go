@@ -36,9 +36,16 @@ const (
 // ErrBusy is returned when another operation holds the engine lock for longer than Engine.LockWait.
 var ErrBusy = errors.New("another lab operation is in progress")
 
+// ErrOtherCourse is returned when the active lab of the context is not one of this engine's course.
+var ErrOtherCourse = errors.New("the active lab belongs to another course")
+
 // Engine runs lab commands. Everything it touches outside the filesystem is injected.
 type Engine struct {
-	Labs    []*labspec.Lab
+	Labs   []*labspec.Lab
+	Course string // id of the course of Labs; "" = no course
+	// Fresh, if set, re-reads the labs under the engine lock before a start: a course may be removed or upgraded
+	// while the engine is alive.
+	Fresh   func() ([]*labspec.Lab, error)
 	Exec    runner.Exec
 	Clab    runner.Clab
 	Store   Store
@@ -496,6 +503,9 @@ func (e *Engine) active() (State, *Active, *labspec.Lab, error) {
 	if err := ValidName(a.Name); err != nil {
 		return st, nil, nil, fmt.Errorf("state file %s is damaged: %w", e.Store.Path, err)
 	}
+	if a.Course != e.Course {
+		return st, a, nil, fmt.Errorf("%w: %s/%s", ErrOtherCourse, a.Course, a.Lab)
+	}
 	l, err := labspec.Find(e.Labs, a.Lab)
 	return st, a, l, err
 }
@@ -509,6 +519,9 @@ func (e *Engine) Start(ctx context.Context, labName, nameOverride string) error 
 	name := nameOverride
 	if name == "" {
 		name = "mira-" + l.ID
+		if e.Course != "" {
+			name = "mira-" + e.Course + "-" + l.ID
+		}
 	}
 	if err := ValidName(name); err != nil {
 		return err
@@ -518,6 +531,15 @@ func (e *Engine) Start(ctx context.Context, labName, nameOverride string) error 
 		return err
 	}
 	defer unlock()
+	if e.Fresh != nil {
+		labs, err := e.Fresh()
+		if err != nil {
+			return err
+		}
+		if l, err = labspec.Find(labs, l.ID); err != nil {
+			return err
+		}
+	}
 	st, err := e.Store.Load()
 	if err != nil {
 		return err
@@ -533,7 +555,7 @@ func (e *Engine) Start(ctx context.Context, labName, nameOverride string) error 
 	e.noteRecommended(l)
 	e.noteUpdated(l)
 	// Record the lab before deploying so `mira lab stop` can always find (and clean up) a half-started lab.
-	act := &Active{Lab: l.ID, Name: name, Context: e.Context, Started: e.Now(), RunID: e.Rand(), Hints: map[string]int{}}
+	act := &Active{Lab: l.ID, Course: e.Course, Name: name, Context: e.Context, Started: e.Now(), RunID: e.Rand(), Hints: map[string]int{}}
 	st.Active[key(e.Context)] = act
 	if err := e.Store.Save(st); err != nil {
 		return err

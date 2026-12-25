@@ -4,6 +4,7 @@ package runner
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -29,54 +30,44 @@ func TestResolveContext(t *testing.T) {
 	}
 }
 
-func TestHostImage(t *testing.T) {
-	const repo = "ghcr.io/mirastacklabs-ai/mira-host:"
-	cases := []struct{ version, override, want string }{
-		{"v0.1.0-alpha.1", "", repo + "0.1.0-alpha.1"},
-		{"v1.2.3", "", repo + "1.2.3"},
-		{"1.2.3", "", repo + "1.2.3"},
-		{"v1.0.0-rc.1", "", repo + "1.0.0-rc.1"},
-		{"1.0.0-rc.1", "", repo + "1.0.0-rc.1"},
-		{"dev", "", repo + "edge"},
-		{"v0.1.0-3-gabc123", "", repo + "edge"},
-		{"abc123", "", repo + "edge"},
-		{"v1.2.3", "x/y:dev", "x/y:dev"},
+func TestImagesTemplate(t *testing.T) {
+	tmpl := map[string]string{"MIRA_NODE_IMAGE": "ghcr.io/x/n:{version}"}
+	cases := []struct{ name, version, override, want string }{
+		{"release", "v0.2.0", "", "ghcr.io/x/n:0.2.0"},
+		{"dev", "dev", "", "ghcr.io/x/n:edge"},
+		{"describe", "v0.2.0-3-gabc", "", "ghcr.io/x/n:edge"},
+		{"env wins", "v0.2.0", "local:1", "local:1"},
 	}
 	for _, c := range cases {
-		if got := HostImage(c.version, env(map[string]string{"MIRA_HOST_IMAGE": c.override})); got != c.want {
-			t.Errorf("%s: got %q want %q", c.version, got, c.want)
+		got := Images(tmpl, c.version, env(map[string]string{"MIRA_NODE_IMAGE": c.override}))
+		if !reflect.DeepEqual(got, map[string]string{"MIRA_NODE_IMAGE": c.want}) {
+			t.Errorf("%s: got %v want %q", c.name, got, c.want)
 		}
+	}
+	if got := Images(nil, "v1.0.0", env(nil)); got == nil || len(got) != 0 {
+		t.Errorf("nil table: %#v", got)
 	}
 }
 
-func TestSwitchImage(t *testing.T) {
-	const repo = "ghcr.io/mirastacklabs-ai/mira-switch:"
-	cases := []struct{ version, override, want string }{
-		{"v0.2.0", "", repo + "0.2.0"},
-		{"v0.1.0-alpha.1", "", repo + "0.1.0-alpha.1"},
-		{"dev", "", repo + "edge"},
-		{"v0.1.0-3-gabc123-dirty", "", repo + "edge"},
-		{"v1.2.3", "x/y:dev", "x/y:dev"},
-	}
-	for _, c := range cases {
-		if got := SwitchImage(c.version, env(map[string]string{"MIRA_SWITCH_IMAGE": c.override})); got != c.want {
-			t.Errorf("%s: got %q want %q", c.version, got, c.want)
+func TestClabRunPassesDeclaredImagesOnly(t *testing.T) {
+	d := &Docker{ClabImage: "clab:1", Images: map[string]string{"MIRA_Z_IMAGE": "z:1", "MIRA_NODE_IMAGE": "n:1"}}
+	args := d.clabArgs("c", "/h/lab", []string{"deploy"})
+	var envs []string
+	for i, a := range args {
+		if a == "-e" {
+			envs = append(envs, args[i+1])
+		}
+		for _, not := range []string{"MIRA_HOST_IMAGE", "MIRA_SWITCH_IMAGE", "MIRA_IBSIM_IMAGE"} {
+			if strings.Contains(a, not) {
+				t.Errorf("undeclared %s passed: %q", not, a)
+			}
 		}
 	}
-}
-
-func TestIbsimImage(t *testing.T) {
-	const repo = "ghcr.io/mirastacklabs-ai/mira-ibsim:"
-	cases := []struct{ version, override, want string }{
-		{"v0.6.0", "", repo + "0.6.0"},
-		{"dev", "", repo + "edge"},
-		{"v0.1.0-3-gabc123", "", repo + "edge"},
-		{"v1.2.3", "x/y:dev", "x/y:dev"},
+	if len(envs) < 2 || envs[0] != "MIRA_NODE_IMAGE=n:1" || envs[1] != "MIRA_Z_IMAGE=z:1" {
+		t.Errorf("-e values %q", envs)
 	}
-	for _, c := range cases {
-		if got := IbsimImage(c.version, env(map[string]string{"MIRA_IBSIM_IMAGE": c.override})); got != c.want {
-			t.Errorf("%s: got %q want %q", c.version, got, c.want)
-		}
+	if args[len(args)-1] != "deploy" || args[len(args)-2] != "containerlab" || args[len(args)-3] != "clab:1" {
+		t.Errorf("tail %q", args)
 	}
 }
 
