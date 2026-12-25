@@ -14,6 +14,7 @@ milestones are in [concept.md](concept.md), implementation plans in [docs/plans/
 Releases carry `mira` for `linux/amd64`, `linux/arm64` and `darwin/arm64`, `checksums.txt`, SPDX SBOMs and a cosign
 keyless signature of the checksums. Docker is required. On macOS the labs run in a Colima VM: `mira vm up` creates
 core's own (`mira-lab`, see [vm/colima](vm/colima/README.md)); without it `mira` uses the `colima-mira` context.
+If docker cannot say whether core's context exists, `mira` stops and asks for `--context`.
 
 ```sh
 v=0.3.0 os=darwin arch=arm64
@@ -26,6 +27,15 @@ cosign verify-blob --bundle checksums.txt.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 shasum -a 256 --ignore-missing -c checksums.txt
 tar -xzf "mira_${v}_${os}_${arch}.tar.gz" mira
+```
+
+The host exporter image is signed by the same workflow:
+
+```sh
+cosign verify \
+  --certificate-identity "https://github.com/mirastacklabs-ai/mira-lab-core/.github/workflows/release.yml@refs/tags/v$v" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  "ghcr.io/mirastacklabs-ai/mira-host-exporter:$v"
 ```
 
 ## Courses
@@ -89,7 +99,9 @@ cgroup files. `show` runs without a shell, so there are no pipes, redirects or g
 always admitted.
 
 Labs that use telemetry must not set `telemetry: false`. Nodes that run `perf` are `privileged`. A topology with a
-`host` exporter must not set `ports` or `binds` in `topology.defaults` or `kinds.linux`.
+`host` exporter must not set `ports`, `binds` or `network-mode` in `topology.defaults`, `kinds.linux` or the group
+either of them names. The sidecar sets its own `kind`, `image`, `cmd` and `binds`, and inherits every other key from
+those places, for example `entrypoint`, `env`, `exec`, `user` and `labels`.
 
 Dashboards query the datasource uid `mira-vm`.
 

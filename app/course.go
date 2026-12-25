@@ -89,8 +89,12 @@ func newCourse(o Options, st streams, tty bool) *cobra.Command {
 			return nil, "", err
 		}
 		var c, active *catalog.Course
+		var ctx string
 		if onActive {
-			if active, err = courseForActive(cat, dockerContextFor(dockerContext, os.Getenv)); err != nil {
+			if ctx, err = dockerContextFor(dockerContext, os.Getenv); err != nil {
+				return nil, "", err
+			}
+			if active, err = courseForActive(cat, ctx); err != nil {
 				return nil, "", err
 			}
 		}
@@ -101,7 +105,7 @@ func newCourse(o Options, st streams, tty bool) *cobra.Command {
 				if err != nil {
 					return nil, "", err
 				}
-				if a := st.ActiveIn(dockerContextFor(dockerContext, os.Getenv)); a != nil {
+				if a := st.ActiveIn(ctx); a != nil {
 					return nil, "", fmt.Errorf("--course %s disagrees with the active lab %s/%s", courseID, a.Course, a.Lab)
 				}
 				return nil, "", fmt.Errorf("--course %s disagrees with the active course %s", courseID, active.ID)

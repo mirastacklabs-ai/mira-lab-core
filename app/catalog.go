@@ -157,9 +157,19 @@ func qualify(courseID, name string) (string, error) {
 // hostOS is runtime.GOOS; tests replace it.
 var hostOS = runtime.GOOS
 
-// dockerContextFor is the docker context commands use: the flag, else the environment's.
-func dockerContextFor(flag string, getenv func(string) string) string {
-	return runner.ResolveContext(flag, getenv, hostOS, coreContextExists)
+// dockerContextFor is the docker context commands use: the flag, else the environment's, else the platform's default.
+// It fails when the default depends on a docker context that cannot be checked: guessing could miss the running lab.
+func dockerContextFor(flag string, getenv func(string) string) (string, error) {
+	var failed error
+	name := runner.ResolveContext(flag, getenv, hostOS, func(name string) bool {
+		found, err := coreContextExists(name)
+		failed = err
+		return found
+	})
+	if failed != nil {
+		return "", failed
+	}
+	return name, nil
 }
 
 // inspectContext runs `docker context inspect name` and returns its stderr; tests replace it.
@@ -174,44 +184,60 @@ var inspectContext = func(ctx context.Context, name string) (string, error) {
 	return stderr.String(), err
 }
 
-// contextLookups remembers what docker said during one command, so that the command stays on one context and says
-// why only once.
+// contextLookups remembers what docker said during one command, so that the command stays on one context.
 var contextLookups = struct {
 	sync.Mutex
-	warn  io.Writer
-	found map[string]bool
-}{warn: io.Discard, found: map[string]bool{}}
+	found  map[string]contextLookup
+	notice string // why the default context is not core's own, until it is printed
+}{found: map[string]contextLookup{}}
 
-// resetContextLookups starts a new command that reports to warn.
-func resetContextLookups(warn io.Writer) {
-	contextLookups.Lock()
-	defer contextLookups.Unlock()
-	contextLookups.warn, contextLookups.found = warn, map[string]bool{}
+type contextLookup struct {
+	found bool
+	err   error
 }
 
-// coreContextExists reports whether core's own docker context name exists. When it does not, or docker cannot say,
-// it says which context is used instead.
-func coreContextExists(name string) bool {
+// resetContextLookups starts a new command.
+func resetContextLookups() {
 	contextLookups.Lock()
 	defer contextLookups.Unlock()
-	if found, ok := contextLookups.found[name]; ok {
-		return found
+	contextLookups.found, contextLookups.notice = map[string]contextLookup{}, ""
+}
+
+// noteContextFallback says, once, that core's own docker context is not there and which one is used instead. Only the
+// commands that are about the machine or about starting a lab print it.
+func noteContextFallback(w io.Writer) {
+	contextLookups.Lock()
+	defer contextLookups.Unlock()
+	if contextLookups.notice != "" {
+		_, _ = fmt.Fprintln(w, "mira: "+contextLookups.notice)
+		contextLookups.notice = ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+}
+
+// coreContextExists reports whether core's own docker context name exists. Only docker saying that it is not found
+// means no; anything else that goes wrong is an error.
+func coreContextExists(name string) (bool, error) {
+	contextLookups.Lock()
+	defer contextLookups.Unlock()
+	if l, ok := contextLookups.found[name]; ok {
+		return l.found, l.err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	stderr, err := inspectContext(ctx, name)
-	contextLookups.found[name] = err == nil
-	if err == nil {
-		return true
-	}
-	fallback := strings.Replace(name, "-lab", "", 1)
-	if strings.Contains(stderr, "context not found") || strings.Contains(stderr, "does not exist") {
-		_, _ = fmt.Fprintf(contextLookups.warn, "mira: docker context %s not found, using %s (`mira vm up` creates core's VM)\n", name, fallback)
-	} else {
+	l := contextLookup{found: err == nil}
+	switch {
+	case err == nil:
+	case !errors.Is(err, context.DeadlineExceeded) &&
+		(strings.Contains(stderr, "context not found") || strings.Contains(stderr, `context "`+name+`" does not exist`)):
+		contextLookups.notice = fmt.Sprintf("docker context %s not found, using %s (`mira vm up` creates core's VM)",
+			name, strings.Replace(name, "-lab", "", 1))
+	default:
 		why := strings.Join(strings.Fields(stderr+" "+err.Error()), " ")
-		_, _ = fmt.Fprintf(contextLookups.warn, "mira: warning: cannot check docker context %s (%s), using %s\n", name, why, fallback)
+		l.err = fmt.Errorf("cannot check docker context %s (%s); pass --context <name> to choose one", name, why)
 	}
-	return false
+	contextLookups.found[name] = l
+	return l.found, l.err
 }
 
 // hintElsewhere adds to a "no active lab" error the docker contexts that do have one.

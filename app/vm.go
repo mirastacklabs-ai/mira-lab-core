@@ -49,14 +49,18 @@ func newVM(o Options, st streams) *cobra.Command {
 	return root
 }
 
-// installedVMNeeds are the VM needs of every installed course.
-func installedVMNeeds(o Options) ([]*labspec.VMNeeds, error) {
+// installedVMNeeds are the VM needs of every installed course; warn names the broken ones, whose needs are unknown.
+func installedVMNeeds(o Options, warn io.Writer) ([]*labspec.VMNeeds, error) {
 	cat, err := openCatalog(o, os.Getenv)
 	if err != nil {
 		return nil, err
 	}
 	var needs []*labspec.VMNeeds
 	for _, c := range cat.Courses {
+		if c.Err != nil {
+			_, _ = fmt.Fprintf(warn, "note: course %s is broken, its vm needs are not counted\n", c.ID)
+			continue
+		}
 		needs = append(needs, c.VM)
 	}
 	return needs, nil
@@ -68,8 +72,14 @@ func runVM(o Options, st streams, action, arch string, dryRun bool) error {
 	var needs []*labspec.VMNeeds
 	var err error
 	if action == "up" {
-		if needs, err = installedVMNeeds(o); err != nil {
+		if needs, err = installedVMNeeds(o, st.err); err != nil {
 			return err
+		}
+	}
+	// `up` creates the VM the notice asks for, so it keeps quiet. The script does not use the context.
+	if action != "up" {
+		if _, err := dockerContextFor("", os.Getenv); err == nil {
+			noteContextFallback(st.err)
 		}
 	}
 	plan, err := vmprofile.Resolve("default", arch, needs)

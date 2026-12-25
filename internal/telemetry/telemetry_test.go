@@ -404,6 +404,8 @@ func TestHostSidecarIsolation(t *testing.T) {
 		"default ports": {"  defaults:\n    ports: [\"9102:9102\"]\n", "topology.defaults.ports"},
 		"kind ports":    {"  kinds:\n    linux:\n      ports: [\"9102:9102\"]\n", "topology.kinds.linux.ports"},
 		"default binds": {"  defaults:\n    binds: [\"/tmp:/x\"]\n", "topology.defaults.binds"},
+		"network mode":  {"  defaults:\n    network-mode: host\n", "topology.defaults.network-mode"},
+		"kind network":  {"  kinds:\n    linux:\n      network-mode: host\n", "topology.kinds.linux.network-mode"},
 		"group ports":   {"  defaults: {group: g}\n  groups:\n    g:\n      ports: [\"9102:9102\"]\n", "topology.groups.g.ports"},
 	} {
 		t.Run(name, func(t *testing.T) {

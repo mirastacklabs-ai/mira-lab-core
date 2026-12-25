@@ -41,7 +41,11 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 		if err != nil {
 			return nil, err
 		}
-		c, err := activeOrCurrent(cat, dockerContextFor(dockerContext, os.Getenv))
+		ctx, err := dockerContextFor(dockerContext, os.Getenv)
+		if err != nil {
+			return nil, err
+		}
+		c, err := activeOrCurrent(cat, ctx)
 		if err == nil {
 			err = usable(c)
 		}
@@ -120,6 +124,7 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			noteContextFallback(st.err)
 			e.Telemetry.Enabled = !noTelemetry // only start enables it; verify never does (D66)
 			if err := signals(func(ctx context.Context) error { return e.Start(ctx, l.ID, name) }); err != nil {
 				return err

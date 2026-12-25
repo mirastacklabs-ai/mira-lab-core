@@ -107,13 +107,14 @@ func newRoot(o Options, p probe.Probe, st streams, tty bool) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.SetOut(out)
-	resetContextLookups(st.err)
-	root.AddCommand(newDoctor(o, p, out, tty), newVersion(o, out), newLab(o, st, tty), newCourse(o, st, tty), newMCP(o, st), newVM(o, st))
+	resetContextLookups()
+	root.AddCommand(newDoctor(o, p, st, tty), newVersion(o, out), newLab(o, st, tty), newCourse(o, st, tty), newMCP(o, st), newVM(o, st))
 	root.AddCommand(newGenDocs(root))
 	return root
 }
 
-func newDoctor(o Options, p probe.Probe, out io.Writer, tty bool) *cobra.Command {
+func newDoctor(o Options, p probe.Probe, st streams, tty bool) *cobra.Command {
+	out := st.out
 	var asJSON, noColor bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
@@ -122,6 +123,10 @@ func newDoctor(o Options, p probe.Probe, out io.Writer, tty bool) *cobra.Command
 		RunE: func(*cobra.Command, []string) error {
 			rep := doctor.RunChecks(p, doctor.ChecksFor(currentVMNeeds(o)))
 			addCourses(&rep, o)
+			// A context that cannot be checked is for the lab commands to report; doctor's checks do not use it.
+			if _, err := dockerContextFor("", os.Getenv); err == nil {
+				noteContextFallback(st.err)
+			}
 			var err error
 			if asJSON {
 				err = doctor.WriteJSON(out, rep)

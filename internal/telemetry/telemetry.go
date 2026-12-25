@@ -350,8 +350,9 @@ func appendNodes(topo []byte, grafanaPort int, o nodeOptions) ([]byte, []Target,
 	return buf.Bytes(), targets, nil
 }
 
-// checkSidecarInheritance refuses topology-wide ports and binds: containerlab would give them to HostNode too (it
-// merges binds, and an empty list on the node does not override), publishing the exporter or mounting course paths.
+// checkSidecarInheritance refuses topology-wide ports, binds and network-mode: containerlab would give them to
+// HostNode too (it merges binds, and an empty list on the node does not override), publishing the exporter, mounting
+// course paths or taking it off the lab network.
 func checkSidecarInheritance(defaults, kinds, groups *yaml.Node) error {
 	kind := mapGet(kinds, nodeKind)
 	sources := map[string]*yaml.Node{"topology.defaults": defaults, "topology.kinds." + nodeKind: kind}
@@ -362,8 +363,8 @@ func checkSidecarInheritance(defaults, kinds, groups *yaml.Node) error {
 	}
 	var found []string
 	for name, n := range sources {
-		for _, key := range []string{"ports", "binds"} {
-			if v := mapGet(n, key); v != nil && len(v.Content) > 0 {
+		for _, key := range []string{"ports", "binds", "network-mode"} {
+			if v := mapGet(n, key); v != nil && (v.Value != "" || len(v.Content) > 0) {
 				found = append(found, name+"."+key)
 			}
 		}
@@ -372,7 +373,7 @@ func checkSidecarInheritance(defaults, kinds, groups *yaml.Node) error {
 		return nil
 	}
 	sort.Strings(found)
-	return fmt.Errorf("%s would be inherited by the %s node; set ports and binds on the nodes that need them",
+	return fmt.Errorf("%s would be inherited by the %s node; set ports, binds and network-mode on the nodes that need them",
 		strings.Join(found, ", "), HostNode)
 }
 

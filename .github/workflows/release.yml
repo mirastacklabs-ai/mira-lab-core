@@ -3,11 +3,13 @@ name: release
 
 # Prebuilt `mira` binaries: on a vX.Y.Z[-rc.N] tag on main, run the Go tests, then goreleaser builds darwin/arm64 +
 # linux/amd64 + linux/arm64 archives, checksums.txt and SPDX SBOMs, cosign signs checksums.txt keylessly (GitHub OIDC,
-# Sigstore bundle), and a draft GitHub release is created. It is published only after the signature and checksums verify
+# Sigstore bundle), and a draft GitHub release is created. After the signature and checksums verify, the `image` job
+# pushes, signs and verifies mira-host-exporter on ghcr.io; `publish` then publishes the release, only once that image
+# can be pulled anonymously, and moves `:latest` when the tag is the highest stable version
 # (prerelease automatically for -rc/-alpha/-beta tags; only other tags become "latest").
-# Recovery from a failed run: delete the draft (or the release) on GitHub, keep the tag, and re-run the workflow.
-# If only the `image` job (mira-host-exporter on ghcr.io) fails, the release is already published: keep it and use
-# "Re-run failed jobs" only.
+# Recovery: the release stays a draft until `publish` passes. If the `release` job fails, delete the draft on GitHub,
+# keep the tag, and re-run the workflow. If only `image` or `publish` fails, keep the draft and use "Re-run failed
+# jobs". A new ghcr package starts private: make it public (Package settings → Change visibility), then re-run.
 # Dry run locally: `make release-snapshot`. Uses only the default GITHUB_TOKEN; no secrets needed.
 # Go: setup-go installs exactly the `toolchain` of go.mod and GOTOOLCHAIN=local keeps goreleaser on it; the snapshot
 # target pins the same version (GO_VERSION in the Makefile), so snapshot and release build alike.
@@ -91,17 +93,6 @@ jobs:
           test "$(grep -c '\.tar\.gz$' checksums.txt)" -eq 3
           test "$(grep -c '\.sbom\.spdx\.json$' checksums.txt)" -eq 3
 
-      # GitHub refuses to mark a prerelease as latest, so -rc/-alpha/-beta tags are only undrafted.
-      - name: Publish the verified release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            gh release edit "$GITHUB_REF_NAME" --draft=false
-          else
-            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
-          fi
-
   image:
     needs: release
     runs-on: ubuntu-24.04
@@ -112,6 +103,9 @@ jobs:
       id-token: write # cosign keyless signing (OIDC)
     env:
       IMAGE: ghcr.io/mirastacklabs-ai/mira-host-exporter
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      semver: ${{ steps.version.outputs.semver }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,13 +122,17 @@ jobs:
       # The image tag is the version without "v" (vX.Y.Z -> X.Y.Z).
       - name: Image version
         id: version
-        run: echo "semver=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "semver=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "epoch=$(git log -1 --format=%ct)" >> "$GITHUB_OUTPUT" # reproducible image timestamps
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Build and push
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.version.outputs.epoch }}
         with:
           context: .
           file: cmd/mira-host-exporter/Dockerfile
@@ -146,7 +144,16 @@ jobs:
       - name: Sign by digest
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: cosign sign --yes "$IMAGE@$DIGEST"
+        run: cosign sign --yes --recursive "$IMAGE@$DIGEST"
+
+      - name: Verify the image signature as documented
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign verify \
+            --certificate-identity "https://github.com/mirastacklabs-ai/mira-lab-core/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$IMAGE@$DIGEST"
 
       - name: Both platforms must be in the pushed index
         env:
@@ -158,9 +165,59 @@ jobs:
           grep -qE 'Platform: +linux/amd64$' <<<"$out"
           grep -qE 'Platform: +linux/arm64$' <<<"$out"
 
-      # Last, so `latest` only ever names a signed, verified, non-prerelease image.
-      - name: Tag latest
-        if: ${{ !contains(github.ref_name, '-') }}
+  publish:
+    needs: [release, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # publish the draft release
+      packages: write # move :latest
+    env:
+      IMAGE: ghcr.io/mirastacklabs-ai/mira-host-exporter
+      SEMVER: ${{ needs.image.outputs.semver }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # every tag, to find the highest stable version
+          fetch-tags: true
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # No registry login before this step: what it can pull, everyone can.
+      - name: The image must be public
+        run: |
+          docker logout ghcr.io || true
+          docker buildx imagetools inspect "$IMAGE:$SEMVER" || {
+            echo "::error::make the ghcr package mira-host-exporter public (Package settings → Change visibility), then re-run failed jobs"
+            exit 1
+          }
+
+      # GitHub refuses to mark a prerelease as latest, so -rc/-alpha/-beta tags are only undrafted.
+      - name: Publish the verified release
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          else
+            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          fi
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Last, so `latest` only ever names a signed, verified image of the highest stable version.
+      - name: Tag latest
+        run: |
+          set -euo pipefail
+          highest=$(git tag -l 'v*' | grep -v - | sort -V | tail -1 || true)
+          if [[ "$highest" != "$GITHUB_REF_NAME" ]]; then
+            echo "$GITHUB_REF_NAME is not the highest stable version (${highest:-none}): latest stays"
+            exit 0
+          fi
+          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"

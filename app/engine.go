@@ -46,7 +46,10 @@ func newEngine(o Options, c *catalog.Course, st streams, dockerContext string, c
 			return now.Labs, nil
 		}
 	}
-	ctx := dockerContextFor(dockerContext, os.Getenv)
+	ctx, err := dockerContextFor(dockerContext, os.Getenv)
+	if err != nil {
+		return nil, err
+	}
 	d := &runner.Docker{Context: ctx, ClabImage: runner.ClabImage(os.Getenv),
 		Images: runner.Images(images, o.Build.withDefaults().Version, os.Getenv), PortSpeed: runner.PortSpeed(ctx, os.Getenv),
 		TimeScale: runner.TimeScale(ctx, os.Getenv), StallMs: runner.StallMs(ctx, os.Getenv)}

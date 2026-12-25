@@ -32,7 +32,11 @@ func bind(o Options, server, dockerContext, courseID string, warn io.Writer) (*b
 	if err != nil {
 		return nil, err
 	}
-	b := &binding{o: o, server: server, dockerContext: dockerContextFor(dockerContext, os.Getenv)}
+	ctx, err := dockerContextFor(dockerContext, os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	b := &binding{o: o, server: server, dockerContext: ctx}
 	if b.course, err = courseForActive(cat, b.dockerContext); err != nil {
 		return nil, err
 	}

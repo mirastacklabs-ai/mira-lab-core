@@ -168,13 +168,13 @@ func TestV020CourseRunsUnchanged(t *testing.T) {
 	}
 
 	oldOS, oldInspect := hostOS, inspectContext
-	t.Cleanup(func() { hostOS, inspectContext = oldOS, oldInspect; resetContextLookups(io.Discard) })
+	t.Cleanup(func() { hostOS, inspectContext = oldOS, oldInspect; resetContextLookups() })
 	hostOS = "darwin"
 	inspectContext = func(context.Context, string) (string, error) {
 		return `context "colima-mira-lab": context not found`, errors.New("exit status 1")
 	}
-	resetContextLookups(io.Discard)
-	if got := dockerContextFor("", func(string) string { return "" }); got != "colima-mira" {
-		t.Errorf("default context %q", got)
+	resetContextLookups()
+	if got, err := dockerContextFor("", func(string) string { return "" }); err != nil || got != "colima-mira" {
+		t.Errorf("default context %q, %v", got, err)
 	}
 }

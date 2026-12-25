@@ -8,9 +8,11 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/vmprofile"
 )
@@ -171,45 +173,114 @@ func TestLabCommandsNameTheContextOfTheActiveLab(t *testing.T) {
 	}
 }
 
-func TestContextFallbackNotices(t *testing.T) {
+// stubContext makes this a Mac whose docker answers the context lookup with stderr and err.
+func stubContext(t *testing.T, stderr string, err error) *int {
+	t.Helper()
 	oldOS, oldInspect := hostOS, inspectContext
-	t.Cleanup(func() { hostOS, inspectContext = oldOS, oldInspect })
+	t.Cleanup(func() { hostOS, inspectContext = oldOS, oldInspect; resetContextLookups() })
+	lookups := 0
 	hostOS = "darwin"
+	inspectContext = func(ctx context.Context, _ string) (string, error) {
+		lookups++
+		if d, ok := ctx.Deadline(); !ok || time.Until(d) < 2*time.Second {
+			t.Errorf("lookup deadline %v %v, want 3 s", time.Until(d), ok)
+		}
+		return stderr, err
+	}
+	resetContextLookups()
+	return &lookups
+}
+
+func TestContextFallback(t *testing.T) {
+	exit := errors.New("exit status 1")
 	cases := []struct {
 		name, stderr string
 		err          error
 		want         string
-		says         []string
-		lines        int
+		fails        []string // substrings of the error; nil = no error
+		note         bool
 	}{
-		{"core VM", "", nil, "colima-mira-lab", nil, 0},
-		{"not found", `context "colima-mira-lab": context not found: open /x: no such file or directory`, errors.New("exit status 1"),
-			"colima-mira", []string{"colima-mira-lab not found", "using colima-mira", "mira vm up"}, 1},
-		{"old wording", `context "colima-mira-lab" does not exist`, errors.New("exit status 1"),
-			"colima-mira", []string{"not found"}, 1},
-		{"broken docker", "permission denied", errors.New("exit status 1"),
-			"colima-mira", []string{"warning:", "permission denied", "using colima-mira"}, 1},
-		{"timeout", "", context.DeadlineExceeded, "colima-mira", []string{"warning:", "deadline"}, 1},
+		{"core VM", "", nil, "colima-mira-lab", nil, false},
+		{"not found", `context "colima-mira-lab": context not found: open /x: no such file or directory`, exit, "colima-mira", nil, true},
+		{"old wording", `context "colima-mira-lab" does not exist`, exit, "colima-mira", nil, true},
+		{"broken docker", "permission denied", exit, "", []string{"permission denied", "colima-mira-lab", "--context"}, false},
+		{"something else is missing", "socket /x does not exist", exit, "", []string{"socket /x", "--context"}, false},
+		{"timeout", "", context.DeadlineExceeded, "", []string{"deadline", "--context"}, false},
 	}
 	for _, c := range cases {
-		lookups := 0
-		inspectContext = func(context.Context, string) (string, error) { lookups++; return c.stderr, c.err }
-		var errb bytes.Buffer
-		resetContextLookups(&errb)
+		lookups := stubContext(t, c.stderr, c.err)
 		env := func(string) string { return "" }
 		for range 2 { // one command resolves the context more than once
-			if got := dockerContextFor("", env); got != c.want {
-				t.Errorf("%s: context %q, want %q", c.name, got, c.want)
+			got, err := dockerContextFor("", env)
+			if got != c.want || (err != nil) != (c.fails != nil) {
+				t.Errorf("%s: context %q, err %v", c.name, got, err)
+			}
+			for _, w := range c.fails {
+				if err != nil && !strings.Contains(err.Error(), w) {
+					t.Errorf("%s: error %q lacks %q", c.name, err, w)
+				}
 			}
 		}
-		if n := strings.Count(errb.String(), "\n"); n != c.lines || lookups != 1 {
-			t.Errorf("%s: %d lines, %d lookups: %q", c.name, n, lookups, errb.String())
+		var errb bytes.Buffer
+		noteContextFallback(&errb)
+		noteContextFallback(&errb)
+		want := ""
+		if c.note {
+			want = "mira: docker context colima-mira-lab not found, using colima-mira (`mira vm up` creates core's VM)\n"
 		}
-		for _, w := range c.says {
-			if !strings.Contains(errb.String(), w) {
-				t.Errorf("%s: %q lacks %q", c.name, errb.String(), w)
-			}
+		if errb.String() != want || *lookups != 1 {
+			t.Errorf("%s: %d lookups, note %q", c.name, *lookups, errb.String())
+		}
+		if got, err := dockerContextFor("mine", env); got != "mine" || err != nil {
+			t.Errorf("%s: --context gives %q, %v", c.name, got, err)
 		}
 	}
-	resetContextLookups(io.Discard)
+}
+
+func TestContextNoticeOnlyFromStartDoctorVM(t *testing.T) {
+	installCopy(t, "alpha")
+	t.Setenv("MIRA_DOCKER_CONTEXT", "")
+	t.Setenv("MIRA_ARCH", "")
+	fakeVMExec(t, nil)
+	stubContext(t, "context not found", errors.New("exit status 1"))
+	for _, c := range []struct {
+		args   []string
+		notice bool
+	}{
+		{[]string{"lab", "start", "alpha/m1-hello"}, true},
+		{[]string{"doctor"}, true},
+		{[]string{"vm", "status"}, true},
+		{[]string{"vm", "up"}, false}, // it creates the VM the notice asks for
+		{[]string{"lab", "status"}, false},
+		{[]string{"course"}, false},
+	} {
+		_, _, errs := runApp(Options{}, c.args...)
+		if got := strings.Contains(errs, "colima-mira-lab not found"); got != c.notice {
+			t.Errorf("%v: notice %v, stderr %q", c.args, got, errs)
+		}
+	}
+}
+
+func TestLabCommandsFailWhenTheContextCannotBeChecked(t *testing.T) {
+	installCopy(t, "alpha")
+	t.Setenv("MIRA_DOCKER_CONTEXT", "")
+	stubContext(t, "permission denied", errors.New("exit status 1"))
+	for _, args := range [][]string{{"lab", "start", "alpha/m1-hello"}, {"lab", "stop", "--force"}, {"lab", "status"}, {"course"}} {
+		code, _, errs := runApp(Options{}, args...)
+		if code != 2 || !strings.Contains(errs, "permission denied") || !strings.Contains(errs, "--context") {
+			t.Errorf("%v: code %d, stderr %q", args, code, errs)
+		}
+	}
+}
+
+func TestVMUpNamesABrokenCourse(t *testing.T) {
+	home := installCopy(t, "alpha")
+	if err := os.MkdirAll(filepath.Join(home, "courses", "bad", "content"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeVMExec(t, nil)
+	code, _, errs := runApp(Options{}, "vm", "up")
+	if code != 0 || !strings.Contains(errs, "note: course bad is broken, its vm needs are not counted\n") {
+		t.Errorf("code %d, stderr %q", code, errs)
+	}
 }

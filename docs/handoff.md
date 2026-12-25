@@ -44,9 +44,9 @@ C1 plan: [plans/2026-12-25-c1-runtime-courses.md](plans/2026-12-25-c1-runtime-co
 - No per-process metrics (compute's `per-process.json`); cgroup level covers K0-K1.
 - The host exporter sidecar is not isolated from `entrypoint`, `env` or `exec` in `topology.defaults` (C3).
 - A source that hangs on a read leaves its goroutine blocked, one per scrape.
-- The `ghcr.io` host exporter package may start out private; making it public needs the user (Task 10).
+- The `ghcr.io` host exporter package may start out private; making it public needs the user (Task 10). The release
+  stays a draft until an anonymous pull works.
 - `mira vm up` has run only against a stubbed `colima`; its first real run is a K0 step with the user's go-ahead.
-- `CLAUDE.md` still needs the retired-golden wording (`internal/hostexporter/testdata`); left for the user.
 
 ## v0.3.0 notes
 
@@ -60,15 +60,24 @@ Breaking:
 - The tutor's `show` tool admits only commands of core's registry: `ip`, `ethtool`, `tc` and others are refused.
   `cat` checks every argument against one rule: a listed `/proc` or cgroup file, or a single file name directly under
   `/root/results` (no globs or subdirectories), at most 4 per command.
+- On macOS the default docker context is `colima-mira-lab` when it exists, else `colima-mira` as before. After
+  `mira vm up`, reach labs started on v0.2.0 with `--context colima-mira`. If docker cannot say whether the context
+  exists, commands stop and ask for `--context`.
+- The MCP tutor's title changes from `Mira RDMA tutor` to `Mira tutor`, or `Mira <title> tutor` with a course, and
+  core's RDMA teacher text and prompts are removed.
 
 New:
 
 - `course.yaml` takes `teacher`, `show_allowlist`, `vm` and `telemetry` (all optional, see the README), and
   `mira course check` validates a course without installing it.
-- `mira vm up|status|down` creates core's lab VM (`mira-lab`, `mira-lab-amd64`). The default docker context on macOS
-  is `colima-mira-lab` when it exists, else `colima-mira` as before.
+- `mira vm up|status|down` creates core's lab VM (`mira-lab`, `mira-lab-amd64`).
 - Image `ghcr.io/mirastacklabs-ai/mira-host-exporter` for linux/amd64 and linux/arm64, signed with cosign.
 - The panel frames the course's first dashboard when the course has no Topology dashboard.
+
+Fixed:
+
+- A topology without `defaults.kind` failed to deploy with telemetry on v0.2.0; the appended nodes now get
+  `kind: linux`.
 
 ## Resume here
 
