@@ -1,5 +1,22 @@
 # C4 (v0.3.2): Tutor Instructions Fit the Client Limit; Demonstrations Announce Themselves
 
+## Ruling after Task 6 (2026-12-26): no two-step demonstrations
+
+Decision 6, Task 3, the `confirm` step of Task 4 and the Task 6 gate below are **withdrawn**; they are kept as the
+record of what was tried. Task 6 on the two-step build (compute m3, `claude -p` sonnet, 10 runs): **0 of 10** had the
+notice in text between the notice call and the confirm, although all 10 made both calls. In 8 runs the tutor had
+announced in its own words before the first call; in 2 it changed the lab unannounced. A server cannot see the
+model's text, so the second call added a round trip and guaranteed nothing.
+
+What v0.3.2 does instead:
+
+- `apply` and `demo_fix` are one call, compatible with v0.3.1.
+- Both descriptions and core rule 2 say to announce before calling: what changes, that the task counts as assisted,
+  how long it runs.
+- The first line of a `demo_fix` result states, server-side, that the task is assisted and how long the demo took.
+- The preamble says a course cannot drop the announcement (it said "notice and confirm").
+- `mira-mcp-it` is unchanged from v0.3.1. Task 6 becomes 3 runs that report the announcement count, with no gate.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 > Steps use checkbox (`- [ ]`) syntax for tracking.
 

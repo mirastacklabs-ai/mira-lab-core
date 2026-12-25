@@ -22,7 +22,7 @@ merge, tag `v0.3.0`, release). C0 (`v0.1.0`) and C1 (`v0.2.0`) are released.
 | C0 | Standalone copy of rdma's engine (`app`, `labspec` public) | Done: PR #1 merged, `v0.1.0` | `main` `7f6a36b` |
 | C1 | Runtime courses, `course add/list/use/remove`, qualified lab ids, per-course progress in `~/.mira-lab`, course-declared images, core releases `mira` | Tasks 0–13 done; 14–16 left | `c1-runtime-courses` |
 | C2 | F4 `course.yaml` (teacher, allowlist, VM profiles, `mira vm`), F5 pluggable telemetry + generic host exporter | Tasks 1-8 done; 9-10 left | `c2-manifest-telemetry` |
-| C4 | `v0.3.2`: tutor instructions fit the 4,096-unit client limit, course rules via `course_status`, two-step `apply`/`demo_fix` | In review | `c4-instr-limit` |
+| C4 | `v0.3.2`: tutor instructions fit the 4,096-unit client limit, course rules via `course_status`, announced demonstrations | In review | `c4-instr-limit` |
 | K0–K4 | clab-mira-compute course on core | Not started | `../clab-mira-compute` |
 
 C1 plan: [plans/2026-12-25-c1-runtime-courses.md](plans/2026-12-25-c1-runtime-courses.md). C1 commits on the branch:
@@ -93,8 +93,10 @@ Changed for the tutor (CLI, `labspec`, `app`, state and progress files are uncha
 
 - The course's teacher text is no longer in the `initialize` instructions. `course_status` returns it as
   `course_rules`, and core's rules as `core_rules`. A course may be stricter than core, never looser.
-- `apply` and `demo_fix` take two calls: the first returns a notice for the learner and a one-time `confirm` token
-  and changes nothing; the second runs it.
+- `apply` and `demo_fix` stay one call, as in v0.3.1. Their descriptions and core rule 2 tell the tutor to announce
+  first; a `demo_fix` result starts with a line that says the task is assisted and how long the demo took.
+- A two-step notice-and-confirm was built and dropped before release: in 0 of 10 tutor runs did the notice reach the
+  learner between the two calls. A server cannot see the model's text, so it cannot force an announcement.
 
 ## Resume here
 

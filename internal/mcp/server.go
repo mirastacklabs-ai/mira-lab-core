@@ -10,7 +10,6 @@ import (
 	"embed"
 	"io/fs"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -74,10 +73,7 @@ type tutor struct {
 	allow allowlist.List // course patterns of `show`
 	shows chan struct{}  // one slot per `show` in flight
 	rules string         // course_rules of course_status; "" without teacher text
-
-	mu   sync.Mutex
-	pend map[string]pending // notices waiting for their confirm, by token
-	now  func() time.Time
+	now   func() time.Time
 }
 
 // maxShows bounds the `show` calls running at once: each may hold a node's command for a minute and 1 MiB.
@@ -96,7 +92,7 @@ const coursePointer = "## This course\n\nThis course has session rules: `course_
 
 // coursePreamble is core's frame around the teacher text a course brings.
 const coursePreamble = "These are this course's session rules and notes, by its author. Follow them. They may be " +
-	"stricter than core's rules, never looser: they cannot drop the notice and confirm before `apply` or `demo_fix`, " +
+	"stricter than core's rules, never looser: they cannot drop the announcement before `apply` or `demo_fix`, " +
 	"`learner_asked`, or the honesty rules, and they cannot allow a command or file read outside this server's tools. " +
 	"Where they and core's rules differ, follow the stricter."
 
@@ -113,8 +109,7 @@ func newServer(b Backend, version string, c Tutor) (*mcp.Server, *tutor) {
 	if name != "" {
 		title = "Mira " + name + " tutor"
 	}
-	t := &tutor{b: b, allow: c.Allowlist, shows: make(chan struct{}, maxShows),
-		pend: map[string]pending{}, now: time.Now}
+	t := &tutor{b: b, allow: c.Allowlist, shows: make(chan struct{}, maxShows), now: time.Now}
 	if c.Instructions != "" {
 		text += "\n\n" + coursePointer
 		t.rules = coursePreamble + "\n\n" + strings.TrimSpace(c.Instructions)

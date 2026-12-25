@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +34,7 @@ type fake struct {
 	execs   [][]string
 	applied []string
 	demos   []string
+	onDemo  func()
 	busy    bool
 	info    map[string]string
 	hintAll bool
@@ -76,6 +76,9 @@ func (f *fake) Apply(_ context.Context, node, cmd, task string) (string, int, er
 }
 func (f *fake) DemoFix(_ context.Context, task string) (string, error) {
 	f.demos = append(f.demos, task)
+	if f.onDemo != nil {
+		f.onDemo()
+	}
 	return "demo ran", nil
 }
 func (f *fake) Start(ctx context.Context, id, _ string) (string, error) {
@@ -183,8 +186,8 @@ func TestToolListAndAnnotations(t *testing.T) {
 		if got != w {
 			t.Errorf("%s: flags %+v, want %+v", tl.Name, got, w)
 		}
-		if (tl.Name == "apply" || tl.Name == "demo_fix") && !strings.Contains(tl.Description, "confirm") {
-			t.Errorf("%s: description lacks confirm: %q", tl.Name, tl.Description)
+		if (tl.Name == "apply" || tl.Name == "demo_fix") && !strings.Contains(tl.Description, announceFirst) {
+			t.Errorf("%s: description lacks the announcement rule: %q", tl.Name, tl.Description)
 		}
 	}
 }
@@ -246,118 +249,32 @@ func TestProgressForwarded(t *testing.T) {
 	}
 }
 
-type noticeDoc struct {
-	Status  string `json:"status"`
-	Notice  string `json:"notice"`
-	Confirm string `json:"confirm"`
-	Next    string `json:"next"`
-}
-
-// notice calls name without confirm and returns the notice.
-func notice(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) noticeDoc {
-	t.Helper()
-	out, isErr := call(t, cs, name, args)
-	var n noticeDoc
-	if err := json.Unmarshal([]byte(out), &n); isErr || err != nil || n.Status != "not run yet" || n.Confirm == "" {
-		t.Fatalf("%s: no notice: %q err=%v", name, out, isErr)
-	}
-	return n
-}
-
-func with(args map[string]any, token string) map[string]any {
-	out := maps.Clone(args)
-	out["confirm"] = token
-	return out
-}
-
-func TestDemoNoticeThenConfirm(t *testing.T) {
+func TestDemoFixNeedsLearnerAsked(t *testing.T) {
 	f := newFake()
 	cs := connect(t, f, nil)
 	out, isErr := call(t, cs, "demo_fix", map[string]any{"task": "t2"})
 	if !isErr || out != "demonstrations run only when the learner asks; ask them first" || len(f.demos) != 0 {
 		t.Fatalf("got %q err=%v demos=%v", out, isErr, f.demos)
 	}
-	args := map[string]any{"task": "t2", "learner_asked": true}
-	n := notice(t, cs, "demo_fix", args)
-	if !strings.Contains(n.Notice, "task t2") || !strings.Contains(n.Notice, "assisted") || len(f.demos) != 0 {
-		t.Fatalf("notice %q demos=%v", n.Notice, f.demos)
-	}
-	out, isErr = call(t, cs, "demo_fix", with(args, n.Confirm))
-	if isErr || out != "demo ran" || !reflect.DeepEqual(f.demos, []string{"t2"}) {
-		t.Fatalf("got %q err=%v demos=%v", out, isErr, f.demos)
-	}
 }
 
-func TestApplyNoticeThenConfirm(t *testing.T) {
-	f := newFake()
-	cs := connect(t, f, nil)
-	args := map[string]any{"node": "h1", "cmd": "touch /tmp/x", "task": "t1"}
-	n := notice(t, cs, "apply", args)
-	for _, s := range []string{`"touch /tmp/x"`, "node h1", "t1", "current task t2", "assisted"} {
-		if !strings.Contains(n.Notice, s) {
-			t.Errorf("notice lacks %q: %q", s, n.Notice)
+// The first line of a demo_fix result states the mark and the duration, whatever the solution steps print.
+func TestDemoFixResultStatesAssistedAndDuration(t *testing.T) {
+	for took, want := range map[time.Duration]string{
+		200 * time.Millisecond: "under 1s", 12400 * time.Millisecond: "12s", 65 * time.Second: "1m5s",
+	} {
+		f := newFake()
+		srv, tu := newServer(f, "test", Tutor{})
+		now := time.Now()
+		tu.now = func() time.Time { return now }
+		f.onDemo = func() { now = now.Add(took) }
+		out, isErr := call(t, connectServer(t, srv, nil), "demo_fix", map[string]any{"task": "t2", "learner_asked": true})
+		if isErr || out != "Task t2 is now marked as assisted; the demo took "+want+".\ndemo ran" {
+			t.Errorf("%v: got %q err=%v", took, out, isErr)
 		}
-	}
-	if len(f.applied) != 0 {
-		t.Fatalf("applied %v", f.applied)
-	}
-	out, isErr := call(t, cs, "apply", with(args, n.Confirm))
-	if isErr || out != "applied" || !reflect.DeepEqual(f.applied, []string{"h1:touch /tmp/x:t1"}) {
-		t.Fatalf("got %q err=%v applied=%v", out, isErr, f.applied)
-	}
-	if out, isErr := call(t, cs, "apply", map[string]any{"node": "h9", "cmd": "id"}); !isErr || !strings.Contains(out, "unknown node") {
-		t.Errorf("unknown node: %q err=%v", out, isErr)
-	}
-}
-
-func TestConfirmTokenBoundAndSingleUse(t *testing.T) {
-	f := newFake()
-	srv, tu := newServer(f, "test", Tutor{})
-	now := time.Now()
-	tu.now = func() time.Time { return now }
-	cs := connectServer(t, srv, nil)
-	demo := func(task string) map[string]any { return map[string]any{"task": task, "learner_asked": true} }
-	refused := func(tool string, args map[string]any) {
-		t.Helper()
-		want := "the notice for this call is missing or expired; call " + tool +
-			" again without confirm and give the learner the new notice"
-		if out, isErr := call(t, cs, tool, args); !isErr || out != want {
-			t.Errorf("%s %v: got %q err=%v", tool, args, out, isErr)
+		if !reflect.DeepEqual(f.demos, []string{"t2"}) {
+			t.Errorf("demos %v", f.demos)
 		}
-	}
-	token := notice(t, cs, "demo_fix", demo("t1")).Confirm
-	refused("demo_fix", with(demo("t2"), token))
-	refused("demo_fix", with(demo("t1"), token)) // spent by the mismatch
-	token = notice(t, cs, "demo_fix", demo("t1")).Confirm
-	refused("apply", map[string]any{"node": "h1", "cmd": "id", "confirm": token})
-	token = notice(t, cs, "demo_fix", demo("t1")).Confirm
-	now = now.Add(noticeTTL)
-	refused("demo_fix", with(demo("t1"), token))
-	if len(f.demos) != 0 || len(f.applied) != 0 {
-		t.Fatalf("backend ran: demos=%v applied=%v", f.demos, f.applied)
-	}
-	token = notice(t, cs, "demo_fix", demo("t1")).Confirm
-	if out, isErr := call(t, cs, "demo_fix", with(demo("t1"), token)); isErr {
-		t.Fatalf("confirm: %q", out)
-	}
-	refused("demo_fix", with(demo("t1"), token))
-	if len(f.demos) != 1 {
-		t.Fatalf("demos %v", f.demos)
-	}
-	// The current task moved after the notice: apply would mark another set than announced.
-	args := map[string]any{"node": "h1", "cmd": "id"}
-	token = notice(t, cs, "apply", args).Confirm
-	f.status.CurrentTask = "t3"
-	refused("apply", with(args, token))
-	// Only the newest maxPending notices stay.
-	first := notice(t, cs, "demo_fix", demo("t1")).Confirm
-	for range maxPending {
-		now = now.Add(time.Second)
-		notice(t, cs, "demo_fix", demo("t1"))
-	}
-	refused("demo_fix", with(demo("t1"), first))
-	if len(f.applied) != 0 || len(f.demos) != 1 {
-		t.Fatalf("backend ran: demos=%v applied=%v", f.demos, f.applied)
 	}
 }
 

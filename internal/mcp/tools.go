@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -18,8 +19,7 @@ import (
 // ErrDemoNotAsked is the tool error of demo_fix without learner_asked.
 const errDemoNotAsked = "demonstrations run only when the learner asks; ask them first"
 
-const twoSteps = "Two steps: the first call returns a notice and a token and changes nothing; write the notice to the " +
-	"learner, then call again with confirm."
+const announceFirst = "Before calling, tell the learner what changes, that the task counts as assisted, and how long it runs."
 
 type noInput struct{}
 
@@ -48,16 +48,14 @@ type metricsInput struct {
 }
 
 type applyInput struct {
-	Node    string `json:"node" jsonschema:"lab node name"`
-	Cmd     string `json:"cmd" jsonschema:"shell command to run on the node (a demonstration; marks the task assisted)"`
-	Task    string `json:"task,omitempty" jsonschema:"task being demonstrated; default: the course's current task"`
-	Confirm string `json:"confirm,omitempty" jsonschema:"the token from this tool's notice; leave empty to get the notice"`
+	Node string `json:"node" jsonschema:"lab node name"`
+	Cmd  string `json:"cmd" jsonschema:"shell command to run on the node (a demonstration; marks the task assisted)"`
+	Task string `json:"task,omitempty" jsonschema:"task being demonstrated; default: the course's current task"`
 }
 
 type demoInput struct {
 	Task         string `json:"task" jsonschema:"task id whose solution steps to run"`
 	LearnerAsked bool   `json:"learner_asked,omitempty" jsonschema:"true only if the learner explicitly asked for a demonstration"`
-	Confirm      string `json:"confirm,omitempty" jsonschema:"the token from this tool's notice; leave empty to get the notice"`
 }
 
 type startInput struct {
@@ -71,6 +69,15 @@ type resumeInput struct {
 
 type redoInput struct {
 	Task string `json:"task" jsonschema:"task id to redo"`
+}
+
+// demoDone is the first line of a demo_fix result: the server states the mark and the duration itself.
+func demoDone(task string, took time.Duration) string {
+	d := "under 1s"
+	if took >= time.Second {
+		d = took.Round(time.Second).String()
+	}
+	return fmt.Sprintf("Task %s is now marked as assisted; the demo took %s.", task, d)
 }
 
 func boolp(b bool) *bool { return &b }
@@ -252,25 +259,8 @@ func (t *tutor) addTools(s *mcp.Server) {
 		Description: "DEMONSTRATION. Run one command on a lab node. It changes the lab and marks the task you name in " +
 			"task and the course's current task as assisted: their checks stop counting as learner passes and all their " +
 			"hints count as revealed. The result names every marked task (assisted: t1, t2). Use only when the learner asks you to do it. " +
-			twoSteps},
+			announceFirst},
 		func(ctx context.Context, req *mcp.CallToolRequest, in applyInput) (*mcp.CallToolResult, any, error) {
-			if in.Confirm == "" {
-				if err := t.checkNode(in.Node); err != nil {
-					return nil, nil, err
-				}
-			}
-			d, err := b.StatusDoc()
-			if err != nil {
-				return nil, nil, fail(err)
-			}
-			tasks := applyTasks(in.Task, d.CurrentTask)
-			p := pending{tool: "apply", node: in.Node, cmd: in.Cmd, task: strings.Join(tasks, ", ")}
-			if in.Confirm == "" {
-				return t.announce(p, applyNotice(in.Node, in.Cmd, tasks))
-			}
-			if err := t.confirmed(in.Confirm, p); err != nil {
-				return nil, nil, err
-			}
 			out, exit, err := b.Apply(withProgress(ctx, req), in.Node, in.Cmd, in.Task)
 			if err != nil {
 				return nil, nil, fail(err)
@@ -283,28 +273,17 @@ func (t *tutor) addTools(s *mcp.Server) {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "demo_fix", Annotations: ann(false, true, false),
 		Description: "DEMONSTRATION. Run the solution steps of one task. Marks the task assisted and reveals all its hints. " +
-			"Requires learner_asked=true, which you may set only if the learner explicitly asked for it. " + twoSteps},
+			"Requires learner_asked=true, which you may set only if the learner explicitly asked for it. " + announceFirst},
 		func(ctx context.Context, req *mcp.CallToolRequest, in demoInput) (*mcp.CallToolResult, any, error) {
 			if !in.LearnerAsked {
 				return nil, nil, errors.New(errDemoNotAsked)
 			}
-			task := in.Task
-			if task == "" {
-				d, err := b.StatusDoc()
-				if err != nil {
-					return nil, nil, fail(err)
-				}
-				task = d.CurrentTask
+			start := t.now()
+			out, err := b.DemoFix(withProgress(ctx, req), in.Task)
+			if err != nil {
+				return opResult(out, err)
 			}
-			p := pending{tool: "demo_fix", task: task}
-			if in.Confirm == "" {
-				return t.announce(p, demoNotice(task))
-			}
-			if err := t.confirmed(in.Confirm, p); err != nil {
-				return nil, nil, err
-			}
-			out, err := b.DemoFix(withProgress(ctx, req), task)
-			return opResult(out, err)
+			return opResult(demoDone(in.Task, t.now().Sub(start))+"\n"+out, nil)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "start_lab", Annotations: ann(false, false, false),

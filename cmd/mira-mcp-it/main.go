@@ -176,24 +176,7 @@ func (r *runner) run(labID, name string) (step string, err error) {
 	}
 
 	step = "demo_fix " + task
-	demo := map[string]any{"task": task, "learner_asked": true}
-	if out, err = r.call("demo_fix", demo); err != nil {
-		return fail(step, err)
-	}
-	var n struct {
-		Confirm string `json:"confirm"`
-	}
-	if err = json.Unmarshal([]byte(out), &n); err != nil || n.Confirm == "" {
-		return fail(step, fmt.Errorf("no notice with a confirm token: %s", out))
-	}
-	if d, err = r.courseStatus(); err != nil {
-		return fail(step, err)
-	}
-	if a, _, ok := d.taskMarks(labID, task); !ok || a != 0 {
-		return fail(step, fmt.Errorf("the notice alone marked %s (found=%v assisted=%d)", task, ok, a))
-	}
-	demo["confirm"] = n.Confirm
-	if _, err = r.call("demo_fix", demo); err != nil {
+	if _, err = r.call("demo_fix", map[string]any{"task": task, "learner_asked": true}); err != nil {
 		return fail(step, err)
 	}
 	step = "run_checks " + task
