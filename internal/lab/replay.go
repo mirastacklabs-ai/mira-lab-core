@@ -58,7 +58,7 @@ func (e *Engine) Resume(ctx context.Context, labID string) (string, error) {
 	var p *course.Progress
 	if err == nil {
 		if a := st.Active[key(e.Context)]; a != nil {
-			err = learnerf("lab %s is already active in this docker context; run `mira lab stop` first", a.Lab)
+			err = learnerf("lab %s is already active in this docker context; run `mira lab stop` first", a.ref())
 		}
 	}
 	if err == nil {
@@ -413,9 +413,11 @@ func (e *Engine) ForgetProgress(ctx context.Context, labID string) error {
 		return errors.New("course progress is disabled; nothing to forget")
 	}
 	if labID != "" {
-		if _, err := labspec.Find(e.Labs, labID); err != nil {
+		l, err := labspec.Find(e.Labs, labID)
+		if err != nil {
 			return err
 		}
+		labID = l.ID // progress is keyed by the id, not by the alias or spelling typed
 	}
 	unlock, err := e.lock(ctx)
 	if err != nil {

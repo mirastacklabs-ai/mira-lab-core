@@ -30,6 +30,17 @@ type EngineBackend struct {
 	Labs      []*labspec.Lab
 	Progress  *course.File // nil = no course progress
 	NewEngine func(out io.Writer) (*lab.Engine, error)
+	// CourseID and Title name the course of Labs on its map.
+	CourseID, Title string
+	// Stale, if set, fails once Labs no longer fit what is installed or running.
+	Stale func() error
+}
+
+func (b *EngineBackend) stale() error {
+	if b.Stale == nil {
+		return nil
+	}
+	return b.Stale()
 }
 
 var _ Backend = (*EngineBackend)(nil)
@@ -68,6 +79,9 @@ func (w *lineWriter) String() string {
 
 // engine builds an engine for one call, with output captured in the returned writer.
 func (b *EngineBackend) engine(ctx context.Context) (*lab.Engine, *lineWriter, error) {
+	if err := b.stale(); err != nil {
+		return nil, nil, err
+	}
 	w := &lineWriter{fn: func(l string) { ReportProgress(ctx, l) }}
 	e, err := b.NewEngine(w)
 	if err != nil {
@@ -81,6 +95,9 @@ func (b *EngineBackend) engine(ctx context.Context) (*lab.Engine, *lineWriter, e
 
 // quiet builds an engine for a call that prints nothing and needs no lock.
 func (b *EngineBackend) quiet() (*lab.Engine, error) {
+	if err := b.stale(); err != nil {
+		return nil, err
+	}
 	e, err := b.NewEngine(io.Discard)
 	if err != nil {
 		return nil, err
@@ -130,6 +147,9 @@ func (b *EngineBackend) GrafanaURL() (string, error) {
 }
 
 func (b *EngineBackend) Course() (course.Map, error) {
+	if err := b.stale(); err != nil {
+		return course.Map{}, err
+	}
 	var p *course.Progress
 	if b.Progress != nil {
 		var err error
@@ -137,7 +157,9 @@ func (b *EngineBackend) Course() (course.Map, error) {
 			return course.Map{}, err
 		}
 	}
-	return course.BuildMap(b.Labs, p), nil
+	m := course.BuildMap(b.Labs, p)
+	m.Course, m.Title = b.CourseID, b.Title
+	return m, nil
 }
 
 func withWarnings(out string, w *lineWriter) string {
@@ -287,6 +309,9 @@ func (b *EngineBackend) Stop(ctx context.Context) (string, error) {
 
 // LabInfo returns one part of a lab: readme | tasks | teacher | real-vs-modelled.
 func (b *EngineBackend) LabInfo(id, part string) (string, error) {
+	if err := b.stale(); err != nil {
+		return "", err
+	}
 	l, err := labspec.Find(b.Labs, id)
 	if err != nil {
 		return "", err

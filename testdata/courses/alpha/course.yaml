@@ -1,0 +1,6 @@
+id: alpha
+title: Alpha Test Course
+version: 0.1.0
+core: ">=0.1.0"
+vm: {profile: default}
+show_allowlist: ["ps"]

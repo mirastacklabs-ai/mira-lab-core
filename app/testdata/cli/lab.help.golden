@@ -1,0 +1,22 @@
+Start, check and stop course labs
+
+Usage:
+  mira lab [command]
+
+Available Commands:
+  check       Run the lab checks
+  hint        Reveal the next hint for the first failing check
+  list        List the labs of the current course
+  panel       Serve the local lab panel (tasks, checks, hints, live topology)
+  reset       Redeploy the active lab from scratch
+  solution    Print the worked solution (--apply runs it)
+  start       Deploy a lab and wait until it is ready
+  status      Show the active lab and its containers
+  stop        Destroy the active lab
+
+Flags:
+      --context string   docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)
+  -h, --help             help for lab
+      --no-color         disable colored output
+
+Use "mira lab [command] --help" for more information about a command.

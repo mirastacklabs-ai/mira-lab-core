@@ -1,0 +1,3 @@
+  ID     TITLE              VERSION  LABS  SOURCE
+* alpha  Alpha Test Course  0.1.0    1     $HOME/src/alpha
+  beta   Beta Test Course   0.1.0    2     $HOME/src/beta.tar.gz

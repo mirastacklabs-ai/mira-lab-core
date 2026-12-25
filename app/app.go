@@ -12,19 +12,25 @@ import (
 	"io/fs"
 	"os"
 	"runtime"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/doctor"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/probe"
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/semver"
 	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
 
 // Course is what a course repo compiles into its mira binary.
 // C1 adds runtime-loaded courses; adding fields is non-breaking.
 type Course struct {
-	Labs       fs.FS // lab directories at the FS root (m0-…/lab.yaml); nil = no labs
-	Dashboards fs.FS // Grafana dashboard JSON files at the FS root; nil = none
+	ID         string // course id (labspec.ValidCourseID); required when Labs is set; default `course:` of its labs
+	Title      string // shown by `mira course`; "" = ID
+	Labs       fs.FS  // lab directories at the FS root (m0-…/lab.yaml); nil = no labs
+	Dashboards fs.FS  // Grafana dashboard JSON files at the FS root; nil = none
+	// Images is env name -> image ref for containerlab; "{version}" = this build's semver tag, else "edge".
+	Images map[string]string
 }
 
 // Build is the course binary's ldflags metadata. Empty fields print as "dev", "none", "unknown".
@@ -41,14 +47,6 @@ type Options struct {
 	Build  Build
 }
 
-// loadLabs loads the course labs; a nil Course.Labs is a course without labs.
-func (o Options) loadLabs() ([]*labspec.Lab, error) {
-	if o.Course.Labs == nil {
-		return nil, nil
-	}
-	return labspec.Load(o.Course.Labs)
-}
-
 // exitError carries a process exit code out of a command.
 type exitError struct{ code int }
 
@@ -57,26 +55,35 @@ func (e exitError) Error() string { return fmt.Sprintf("exit status %d", e.code)
 // Run executes the mira command tree with args (without argv[0]) and returns the process exit code:
 // 0 ok, exitError code as-is, 2 for any other error (printed as "mira: <err>" on stderr).
 // Colour/TTY is on only when stdout is an *os.File character device and NO_COLOR is unset.
-// Confirmation prompts (`lab solution --apply`, `course forget`) still read os.Stdin and write os.Stderr, as in
-// clab-mira-rdma; C1 threads them.
+// Confirmation prompts (`lab solution --apply`, `course forget`) are written to stderr and answered on stdin.
 func Run(o Options, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if o.Course.Labs != nil {
+		if err := labspec.ValidCourseID(o.Course.ID); err != nil {
+			return exitCode(fmt.Errorf("app.Course.ID: %w", err), stderr)
+		}
+	}
 	f, ok := stdout.(*os.File)
-	root := newRoot(o, probe.New(), stdout, ok && isTTY(f))
+	root := newRoot(o, probe.New(), newStreams(stdin, stdout, stderr), ok && isTTY(f))
 	if args == nil {
 		args = []string{} // cobra reads os.Args when the args are nil
 	}
 	root.SetArgs(args)
-	root.SetIn(stdin)
+	root.SetIn(stdin) // `mira mcp` reads its frames from here
 	root.SetErr(stderr)
-	if err := root.Execute(); err != nil {
-		var ee exitError
-		if errors.As(err, &ee) {
-			return ee.code
-		}
-		_, _ = fmt.Fprintln(stderr, "mira:", err)
-		return 2
+	return exitCode(root.Execute(), stderr)
+}
+
+// exitCode maps what a command returned to the process exit code.
+func exitCode(err error, stderr io.Writer) int {
+	if err == nil {
+		return 0
 	}
-	return 0
+	var ee exitError
+	if errors.As(err, &ee) {
+		return ee.code
+	}
+	_, _ = fmt.Fprintln(stderr, "mira:", err)
+	return 2
 }
 
 // Main runs the command tree on the process arguments and streams, then exits.
@@ -89,20 +96,21 @@ func isTTY(f *os.File) bool {
 	return err == nil && st.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == ""
 }
 
-func newRoot(o Options, p probe.Probe, out io.Writer, tty bool) *cobra.Command {
+func newRoot(o Options, p probe.Probe, st streams, tty bool) *cobra.Command {
+	out := st.out
 	root := &cobra.Command{
 		Use:           "mira",
-		Short:         "Tools for the clab-mira-rdma RDMA labs",
+		Short:         "Run Mira course labs and track your progress",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
 	root.SetOut(out)
-	root.AddCommand(newDoctor(p, out, tty), newVersion(o, out), newLab(o, out, tty), newCourse(o, out, tty), newMCP(o, out))
+	root.AddCommand(newDoctor(o, p, out, tty), newVersion(o, out), newLab(o, st, tty), newCourse(o, st, tty), newMCP(o, st))
 	root.AddCommand(newGenDocs(root))
 	return root
 }
 
-func newDoctor(p probe.Probe, out io.Writer, tty bool) *cobra.Command {
+func newDoctor(o Options, p probe.Probe, out io.Writer, tty bool) *cobra.Command {
 	var asJSON, noColor bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
@@ -110,6 +118,7 @@ func newDoctor(p probe.Probe, out io.Writer, tty bool) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			rep := doctor.Run(p)
+			addCourses(&rep, o)
 			var err error
 			if asJSON {
 				err = doctor.WriteJSON(out, rep)
@@ -142,4 +151,64 @@ func newVersion(o Options, out io.Writer) *cobra.Command {
 			return err
 		},
 	}
+}
+
+// addCourses adds the `courses` row when courses are installed: are they usable, and made for this core version?
+func addCourses(rep *doctor.Report, o Options) {
+	r := coursesResult(o)
+	if r == nil {
+		return
+	}
+	rep.Checks = append(rep.Checks, *r)
+	if r.Status == doctor.Pass {
+		rep.Summary.Pass++
+	} else {
+		rep.Summary.Warn++
+	}
+}
+
+func coursesResult(o Options) *doctor.Result {
+	r := &doctor.Result{ID: "courses", Name: "Courses", Status: doctor.Warn}
+	cat, err := openCatalog(o, os.Getenv)
+	if err != nil {
+		r.Detail = err.Error()
+		return r
+	}
+	version := coreVersion(o.Build.withDefaults(), readBuildInfo)
+	n := 0
+	var problems []string
+	for _, c := range cat.Courses {
+		if c.Embedded {
+			continue
+		}
+		n++
+		switch {
+		case c.Manifest != nil && !allowsCore(c.Manifest.Core, version):
+			problems = append(problems, fmt.Sprintf("%s needs mira-lab-core %s (this is %s)", c.ID, c.Manifest.Core, version))
+		case c.Err != nil:
+			problems = append(problems, fmt.Sprintf("%s is broken: %s", c.ID, strings.ReplaceAll(c.Err.Error(), "\n", "; ")))
+		}
+	}
+	switch {
+	case n == 0:
+		return nil
+	case len(problems) > 0:
+		r.Detail = strings.Join(problems, "; ")
+		r.Fix = "install a compatible version with mira course add, or update mira"
+	case n == 1:
+		r.Status, r.Detail = doctor.Pass, "1 course, all compatible with mira-lab-core "+version
+	default:
+		r.Status, r.Detail = doctor.Pass, fmt.Sprintf("%d courses, all compatible with mira-lab-core %s", n, version)
+	}
+	return r
+}
+
+// allowsCore reports whether the course constraint admits the core version. A dev build is not checked.
+func allowsCore(constraint, version string) bool {
+	v, err := semver.Parse(version)
+	if err != nil {
+		return true
+	}
+	c, err := semver.ParseConstraint(constraint)
+	return err != nil || c.Allows(v) // a bad constraint shows as a broken course
 }

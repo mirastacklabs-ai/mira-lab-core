@@ -4,8 +4,10 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -35,13 +37,8 @@ type Clab interface {
 // ContainerName is the container name containerlab gives node in lab name.
 func ContainerName(lab, node string) string { return "clab-" + lab + "-" + node }
 
-const (
-	// DefaultClabImage is the pinned containerlab image.
-	DefaultClabImage = "ghcr.io/srl-labs/clab:0.83.0"
-	hostImageRepo    = "ghcr.io/mirastacklabs-ai/mira-host"
-	switchImageRepo  = "ghcr.io/mirastacklabs-ai/mira-switch"
-	ibsimImageRepo   = "ghcr.io/mirastacklabs-ai/mira-ibsim"
-)
+// DefaultClabImage is the pinned containerlab image.
+const DefaultClabImage = "ghcr.io/srl-labs/clab:0.83.0"
 
 var (
 	semver = regexp.MustCompile(`^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$`)
@@ -67,30 +64,27 @@ func ResolveContext(flag string, getenv func(string) string, goos string) string
 	return ""
 }
 
-// imageRef returns env var key if set, else repo tagged with the release version, else :edge.
-func imageRef(key, repo, version string, getenv func(string) string) string {
-	if v := getenv(key); v != "" {
-		return v
+// ReleaseTag returns version without "v" if it names a release, else "" (dev builds, commits after a tag, snapshots).
+func ReleaseTag(version string) string {
+	if m := semver.FindStringSubmatch(version); m != nil && !describe.MatchString(version) && !strings.Contains(version, "-SNAPSHOT") {
+		return m[1]
 	}
-	if m := semver.FindStringSubmatch(version); m != nil && !describe.MatchString(version) {
-		return repo + ":" + m[1]
+	return ""
+}
+
+// Images resolves a course's image table (env name -> image ref): an environment variable of the same name
+// overrides its entry, and "{version}" in a ref is the release tag of version, else "edge".
+func Images(tmpl map[string]string, version string, getenv func(string) string) map[string]string {
+	tag := cmp.Or(ReleaseTag(version), "edge")
+	out := make(map[string]string, len(tmpl))
+	for k, ref := range tmpl {
+		if v := getenv(k); v != "" {
+			out[k] = v
+		} else {
+			out[k] = strings.ReplaceAll(ref, "{version}", tag)
+		}
 	}
-	return repo + ":edge"
-}
-
-// HostImage returns MIRA_HOST_IMAGE if set, else mira-host tagged with the release version, else :edge.
-func HostImage(version string, getenv func(string) string) string {
-	return imageRef("MIRA_HOST_IMAGE", hostImageRepo, version, getenv)
-}
-
-// SwitchImage returns MIRA_SWITCH_IMAGE if set, else mira-switch tagged with the release version, else :edge.
-func SwitchImage(version string, getenv func(string) string) string {
-	return imageRef("MIRA_SWITCH_IMAGE", switchImageRepo, version, getenv)
-}
-
-// IbsimImage returns MIRA_IBSIM_IMAGE if set, else mira-ibsim tagged with the release version, else :edge.
-func IbsimImage(version string, getenv func(string) string) string {
-	return imageRef("MIRA_IBSIM_IMAGE", ibsimImageRepo, version, getenv)
+	return out
 }
 
 // PortSpeed returns the simulated switch port speed in Mb/s (plan D26): MIRA_PORT_SPEED if set, else 200 on the

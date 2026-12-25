@@ -438,3 +438,16 @@ func TestStatusCorruptStateIs500(t *testing.T) {
 		t.Errorf("corrupt state: %d %s", c, body)
 	}
 }
+
+// A LearnerError (such as "restart mira panel") is shown to the learner, not hidden behind a generic 500.
+func TestLearnerErrorsAreShown(t *testing.T) {
+	msg := &lab.LearnerError{Msg: "restart mira panel"}
+	f := &fake{noLab: true, stateErr: msg, courseErr: msg}
+	ts, _ := start(t, f)
+	for _, path := range []string{"/api/status", "/api/course"} {
+		code, body, _ := do(t, "GET", ts.URL+path, nil)
+		if code != http.StatusConflict || !strings.Contains(body, "restart mira panel") {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+}

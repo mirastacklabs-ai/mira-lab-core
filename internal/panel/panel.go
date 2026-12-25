@@ -42,7 +42,10 @@ type Backend interface {
 }
 
 // EngineBackend adapts a lab.Engine.
-type EngineBackend struct{ E *lab.Engine }
+type EngineBackend struct {
+	E     *lab.Engine
+	Title string // title of the engine's course
+}
 
 // StatusDoc implements Backend.
 func (b EngineBackend) StatusDoc() (*lab.StatusDoc, error) { return b.E.StatusDoc() }
@@ -68,6 +71,7 @@ func (b EngineBackend) Course() (*course.Map, error) {
 		}
 	}
 	m := course.BuildMap(b.E.Labs, p)
+	m.Course, m.Title = b.E.Course, b.Title
 	return &m, nil
 }
 
@@ -151,6 +155,17 @@ func jsonErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
+// fail answers with the message of an error written for the learner, else with an internal error.
+func fail(w http.ResponseWriter, code int, what, short string, err error) {
+	var le *lab.LearnerError
+	if errors.As(err, &le) {
+		log.Printf("panel: %s: %v", what, err)
+		jsonErr(w, http.StatusConflict, le.Msg)
+		return
+	}
+	internalErr(w, code, what, short, err)
+}
+
 // internalErr logs err (which may name local paths) to stderr and tells the browser only a generic message and a
 // short code.
 func internalErr(w http.ResponseWriter, code int, what, short string, err error) {
@@ -209,7 +224,7 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusNotFound, "no active lab") // expected: the panel opens on the Course view
 			return
 		}
-		internalErr(w, http.StatusInternalServerError, "reading the lab status", "status_failed", err)
+		fail(w, http.StatusInternalServerError, "reading the lab status", "status_failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, d)
@@ -221,7 +236,7 @@ func (s *server) course(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := s.b.Course()
 	if err != nil {
-		internalErr(w, http.StatusInternalServerError, "reading the course progress", "course_failed", err)
+		fail(w, http.StatusInternalServerError, "reading the course progress", "course_failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, m)
@@ -241,7 +256,7 @@ func (s *server) resume(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := s.b.Course()
 	if err != nil {
-		internalErr(w, http.StatusInternalServerError, "reading the course progress", "course_failed", err)
+		fail(w, http.StatusInternalServerError, "reading the course progress", "course_failed", err)
 		return
 	}
 	id := req.Lab
@@ -261,13 +276,7 @@ func (s *server) resume(w http.ResponseWriter, r *http.Request) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
 	task, err := s.b.Resume(r.Context(), id)
 	if err != nil {
-		var le *lab.LearnerError
-		if errors.As(err, &le) { // these messages are written for the learner
-			log.Printf("panel: resuming %s: %v", id, err)
-			jsonErr(w, http.StatusConflict, le.Msg)
-			return
-		}
-		internalErr(w, http.StatusInternalServerError, "resuming the lab", "resume_failed", err)
+		fail(w, http.StatusInternalServerError, "resuming the lab", "resume_failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"lab": id, "task": task})
@@ -293,7 +302,7 @@ func (s *server) check(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.b.StatusDoc()
 	if err != nil {
-		internalErr(w, http.StatusConflict, "reading the lab status", "no_lab", err)
+		fail(w, http.StatusConflict, "reading the lab status", "no_lab", err)
 		return
 	}
 	var tasks []string
@@ -313,7 +322,7 @@ func (s *server) check(w http.ResponseWriter, r *http.Request) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 	rs, err := s.b.Check(r.Context(), task)
 	if err != nil {
-		internalErr(w, http.StatusInternalServerError, "running the checks", "check_failed", err)
+		fail(w, http.StatusInternalServerError, "running the checks", "check_failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"task": task, "results": rs, "all_pass": lab.AllPass(rs)})
@@ -325,7 +334,7 @@ func (s *server) hint(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.b.StatusDoc()
 	if err != nil {
-		internalErr(w, http.StatusConflict, "reading the lab status", "no_lab", err)
+		fail(w, http.StatusConflict, "reading the lab status", "no_lab", err)
 		return
 	}
 	var checks []string
@@ -347,7 +356,7 @@ func (s *server) hint(w http.ResponseWriter, r *http.Request) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	text, err := s.b.HintText(r.Context(), id)
 	if err != nil {
-		internalErr(w, http.StatusInternalServerError, "revealing the hint", "hint_failed", err)
+		fail(w, http.StatusInternalServerError, "revealing the hint", "hint_failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"check": id, "text": text})

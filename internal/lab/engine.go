@@ -36,13 +36,20 @@ const (
 // ErrBusy is returned when another operation holds the engine lock for longer than Engine.LockWait.
 var ErrBusy = errors.New("another lab operation is in progress")
 
+// ErrOtherCourse is returned when the active lab of the context is not one of this engine's course.
+var ErrOtherCourse = errors.New("the active lab belongs to another course")
+
 // Engine runs lab commands. Everything it touches outside the filesystem is injected.
 type Engine struct {
-	Labs    []*labspec.Lab
+	Labs   []*labspec.Lab
+	Course string // id of the course of Labs; "" = no course
+	// Fresh, if set, re-reads the labs under the engine lock before a start: a course may be removed or upgraded
+	// while the engine is alive.
+	Fresh   func() ([]*labspec.Lab, error)
 	Exec    runner.Exec
 	Clab    runner.Clab
 	Store   Store
-	Home    string // $MIRA_HOME; labs are extracted to Home/labs/<name>
+	Home    string // $MIRA_LAB_HOME; labs are extracted to Home/labs/<name>
 	Context string // docker context ("" = current)
 	Out     io.Writer
 	Color   bool
@@ -143,33 +150,93 @@ func (e *Engine) announceGrafana(ctx context.Context, url string) {
 	}
 }
 
-// ResolveHome returns $MIRA_HOME or ~/.mira. It must be absolute, free of ':' (docker -v syntax) and not $HOME
-// itself. On darwin it must lie under $HOME, the only tree Colima shares with the VM.
+// lock takes the engine lock, shared with every other writer under Home.
+func (e *Engine) lock(ctx context.Context) (func(), error) { return LockHome(ctx, e.Home, e.LockWait) }
+
+// ResolveHome returns $MIRA_LAB_HOME or ~/.mira-lab. It must be absolute, free of ':' (docker -v syntax), not $HOME
+// itself and not ~/.mira or anything under it (also through symlinks), which belongs to clab-mira-rdma. On darwin it must lie under $HOME, the only tree Colima
+// shares with the VM. The home variable of clab-mira-rdma is never read.
 func ResolveHome(getenv func(string) string, goos string) (string, error) {
 	user := getenv("HOME")
-	home := getenv("MIRA_HOME")
+	home := getenv("MIRA_LAB_HOME")
 	if home == "" {
 		if user == "" {
-			return "", errors.New("cannot determine home directory: set MIRA_HOME")
+			return "", errors.New("cannot determine home directory: set MIRA_LAB_HOME")
 		}
-		home = filepath.Join(user, ".mira")
+		home = filepath.Join(user, ".mira-lab")
 	}
 	if !filepath.IsAbs(home) {
-		return "", fmt.Errorf("MIRA_HOME %q must be an absolute path", home)
+		return "", fmt.Errorf("MIRA_LAB_HOME %q must be an absolute path", home)
 	}
 	home = filepath.Clean(home)
 	switch {
 	case strings.Contains(home, ":"):
-		return "", fmt.Errorf("MIRA_HOME %q must not contain ':'", home)
+		return "", fmt.Errorf("MIRA_LAB_HOME %q must not contain ':'", home)
 	case user != "" && home == filepath.Clean(user):
-		return "", fmt.Errorf("MIRA_HOME must not be $HOME itself (%s): use a subdirectory", home)
+		return "", fmt.Errorf("MIRA_LAB_HOME must not be $HOME itself (%s): use a subdirectory", home)
+	case user != "" && inRdmaHome(home, filepath.Join(user, ".mira"), goos):
+		return "", fmt.Errorf("MIRA_LAB_HOME %q is inside the home of clab-mira-rdma: use another directory", home)
 	}
 	if goos == "darwin" {
 		if rel, err := filepath.Rel(filepath.Clean(user), home); user == "" || err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
-			return "", fmt.Errorf("MIRA_HOME %q must be under $HOME (%s): Colima only mounts $HOME into the lab VM", home, user)
+			return "", fmt.Errorf("MIRA_LAB_HOME %q must be under $HOME (%s): Colima only mounts $HOME into the lab VM", home, user)
 		}
 	}
 	return home, nil
+}
+
+// InRdmaHome reports whether the absolute path is ~/.mira of the user whose home is user, or lies under it, by the
+// rules of ResolveHome. Core never reads that directory.
+func InRdmaHome(path, user, goos string) bool {
+	return inRdmaHome(filepath.Clean(path), filepath.Join(user, ".mira"), goos)
+}
+
+// inRdmaHome reports whether home is rdma or lies under it. The path text covers an rdma home that does not exist
+// yet (ignoring case on darwin); file identity of home's existing ancestors covers symlinks and other aliases.
+func inRdmaHome(home, rdma, goos string) bool {
+	h, r := home, rdma
+	if goos == "darwin" {
+		h, r = strings.ToLower(h), strings.ToLower(r)
+	}
+	if h == r || strings.HasPrefix(h, r+string(filepath.Separator)) {
+		return true
+	}
+	ri, err := os.Stat(rdma)
+	if err != nil {
+		return false
+	}
+	within := func(p string) bool {
+		for ; ; p = filepath.Dir(p) {
+			if fi, err := os.Stat(p); err == nil && os.SameFile(fi, ri) {
+				return true
+			}
+			if p == filepath.Dir(p) {
+				return false
+			}
+		}
+	}
+	if within(home) {
+		return true
+	}
+	// A symlink into a subdirectory of rdma only shows in the ancestors of its target.
+	for p := home; p != filepath.Dir(p); p = filepath.Dir(p) {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return within(real)
+		}
+	}
+	return false
+}
+
+// GuardHome fails if home looks like clab-mira-rdma's (a top-level progress.json, which core never writes there).
+// Call it before any write.
+func GuardHome(home string) error {
+	switch _, err := os.Lstat(filepath.Join(home, "progress.json")); {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	}
+	return fmt.Errorf("%s holds a progress.json, so it looks like the home of clab-mira-rdma: set MIRA_LAB_HOME to another directory", home)
 }
 
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,40}$`)
@@ -436,6 +503,12 @@ func (e *Engine) active() (State, *Active, *labspec.Lab, error) {
 	if err := ValidName(a.Name); err != nil {
 		return st, nil, nil, fmt.Errorf("state file %s is damaged: %w", e.Store.Path, err)
 	}
+	if a.Course == "" && (e.Course != "" || len(e.Labs) == 0) { // a state file from before courses
+		return st, a, nil, errors.New("no course recorded for the active lab; run mira lab stop --force")
+	}
+	if a.Course != e.Course {
+		return st, a, nil, fmt.Errorf("%w: %s/%s", ErrOtherCourse, a.Course, a.Lab)
+	}
 	l, err := labspec.Find(e.Labs, a.Lab)
 	return st, a, l, err
 }
@@ -449,6 +522,9 @@ func (e *Engine) Start(ctx context.Context, labName, nameOverride string) error 
 	name := nameOverride
 	if name == "" {
 		name = "mira-" + l.ID
+		if e.Course != "" {
+			name = "mira-" + e.Course + "-" + l.ID
+		}
 	}
 	if err := ValidName(name); err != nil {
 		return err
@@ -458,12 +534,21 @@ func (e *Engine) Start(ctx context.Context, labName, nameOverride string) error 
 		return err
 	}
 	defer unlock()
+	if e.Fresh != nil {
+		labs, err := e.Fresh()
+		if err != nil {
+			return err
+		}
+		if l, err = labspec.Find(labs, l.ID); err != nil {
+			return err
+		}
+	}
 	st, err := e.Store.Load()
 	if err != nil {
 		return err
 	}
 	if a := st.Active[key(e.Context)]; a != nil {
-		return fmt.Errorf("lab %s is already active in this docker context; run `mira lab stop` first", a.Lab)
+		return fmt.Errorf("lab %s is already active in this docker context; run `mira lab stop` first", a.ref())
 	}
 	if cs, err := e.Clab.Containers(ctx, name); err != nil {
 		return err
@@ -473,7 +558,7 @@ func (e *Engine) Start(ctx context.Context, labName, nameOverride string) error 
 	e.noteRecommended(l)
 	e.noteUpdated(l)
 	// Record the lab before deploying so `mira lab stop` can always find (and clean up) a half-started lab.
-	act := &Active{Lab: l.ID, Name: name, Context: e.Context, Started: e.Now(), RunID: e.Rand(), Hints: map[string]int{}}
+	act := &Active{Lab: l.ID, Course: e.Course, Name: name, Context: e.Context, Started: e.Now(), RunID: e.Rand(), Hints: map[string]int{}}
 	st.Active[key(e.Context)] = act
 	if err := e.Store.Save(st); err != nil {
 		return err
@@ -523,7 +608,7 @@ func (e *Engine) Status(ctx context.Context) error {
 		return err
 	}
 	e.printf("Lab:      %s (%s)\nName:     %s\nContext:  %s\nStarted:  %s\nTask sheet: %s\n\n",
-		l.ID, l.Title, a.Name, orCurrent(a.Context), a.Started.Format(time.RFC3339), filepath.Join(e.activeDir(a), "README.md"))
+		a.ref(), l.Title, a.Name, orCurrent(a.Context), a.Started.Format(time.RFC3339), filepath.Join(e.activeDir(a), "README.md"))
 	if len(cs) == 0 {
 		e.println("No containers found; the lab may have been removed. Run `mira lab stop`, then start it again.")
 	}
@@ -531,6 +616,14 @@ func (e *Engine) Status(ctx context.Context) error {
 		e.printf("%-40s %s\n", c.Name, c.State)
 	}
 	return nil
+}
+
+// ref is how the learner reads the active lab: <course>/<lab>, or the lab alone without a course.
+func (a *Active) ref() string {
+	if a.Course == "" {
+		return a.Lab
+	}
+	return a.Course + "/" + a.Lab
 }
 
 func orCurrent(c string) string {
@@ -828,7 +921,7 @@ func (e *Engine) Stop(ctx context.Context, force bool) error {
 		if !force {
 			return err
 		}
-		return e.forgetActive(a, err)
+		return e.forgetActive(ctx, a, err)
 	}
 	if err := e.destroy(ctx, l, a.Name, a.RunID); err != nil {
 		if !force {
@@ -851,20 +944,39 @@ func (e *Engine) Stop(ctx context.Context, force bool) error {
 	return nil
 }
 
-// forgetActive is `stop --force` on a damaged state: drop this context's record and its directory (when the name is safe).
-func (e *Engine) forgetActive(a *Active, cause error) error {
+// forgetActive is `stop --force` on a lab the engine cannot destroy (damaged state, missing or broken course): remove
+// its containers, then drop this context's record and its directory (when the name is safe).
+func (e *Engine) forgetActive(ctx context.Context, a *Active, cause error) error {
 	st, err := e.Store.Load()
 	if err != nil {
 		return err
 	}
 	e.printf("warning: %v; clearing this context's state anyway\n", cause)
 	if a != nil {
+		e.removeContainers(ctx, a.Name)
 		if dir, derr := e.safeDir(a.Name); derr == nil {
 			_ = emptyDir(dir)
 		}
 	}
 	delete(st.Active, key(e.Context))
 	return e.Store.Save(st)
+}
+
+// removeContainers force-removes what is left of the lab named name, also when ctx is cancelled. It only warns.
+func (e *Engine) removeContainers(ctx context.Context, name string) {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leakCheckLimit)
+	defer cancel()
+	cs, err := e.Clab.Containers(cctx, name)
+	if err == nil && len(cs) > 0 {
+		names := make([]string, len(cs))
+		for i, c := range cs {
+			names[i] = c.Name
+		}
+		err = e.Clab.Remove(cctx, names)
+	}
+	if err != nil {
+		e.printf("warning: could not remove the containers of %s: %v\n", name, err)
+	}
 }
 
 // Verify is the gate: deploy under a unique name, require at least one failing check before the solution and all

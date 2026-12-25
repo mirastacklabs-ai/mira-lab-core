@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/course"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/runner"
 	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
@@ -397,21 +398,24 @@ func TestResolveHome(t *testing.T) {
 		want       string
 		wantErr    bool
 	}{
-		{"default", "linux", map[string]string{"HOME": "/home/u"}, "/home/u/.mira", false},
-		{"relative", "linux", map[string]string{"HOME": "/home/u", "MIRA_HOME": "rel/x"}, "", true},
-		{"colon", "linux", map[string]string{"HOME": "/home/u", "MIRA_HOME": "/home/u/a:b"}, "", true},
-		{"equals home", "linux", map[string]string{"HOME": "/home/u", "MIRA_HOME": "/home/u/"}, "", true},
-		{"darwin default", "darwin", map[string]string{"HOME": "/Users/u"}, "/Users/u/.mira", false},
-		{"darwin under home", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_HOME": "/Users/u/x/y"}, "/Users/u/x/y", false},
-		{"darwin outside home", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_HOME": "/tmp/m"}, "", true},
-		{"darwin sibling prefix", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_HOME": "/Users/uu/m"}, "", true},
-		{"darwin dotdot", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_HOME": "/Users/u/../v"}, "", true},
-		{"linux anywhere", "linux", map[string]string{"HOME": "/home/u", "MIRA_HOME": "/srv/mira"}, "/srv/mira", false},
+		{"default", "linux", map[string]string{"HOME": "/home/u"}, "/home/u/.mira-lab", false},
+		{"relative", "linux", map[string]string{"HOME": "/home/u", "MIRA_LAB_HOME": "rel/x"}, "", true},
+		{"colon", "linux", map[string]string{"HOME": "/home/u", "MIRA_LAB_HOME": "/home/u/a:b"}, "", true},
+		{"equals home", "linux", map[string]string{"HOME": "/home/u", "MIRA_LAB_HOME": "/home/u/"}, "", true},
+		{"darwin default", "darwin", map[string]string{"HOME": "/Users/u"}, "/Users/u/.mira-lab", false},
+		{"darwin under home", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_LAB_HOME": "/Users/u/x/y"}, "/Users/u/x/y", false},
+		{"darwin outside home", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_LAB_HOME": "/tmp/m"}, "", true},
+		{"darwin sibling prefix", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_LAB_HOME": "/Users/uu/m"}, "", true},
+		{"darwin dotdot", "darwin", map[string]string{"HOME": "/Users/u", "MIRA_LAB_HOME": "/Users/u/../v"}, "", true},
+		{"linux anywhere", "linux", map[string]string{"HOME": "/home/u", "MIRA_LAB_HOME": "/srv/mira"}, "/srv/mira", false},
 	}
 	for _, c := range cases {
 		got, err := ResolveHome(env(c.env), c.goos)
 		if (err != nil) != c.wantErr || got != c.want {
 			t.Errorf("%s: got %q, %v", c.name, got, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "MIRA_LAB_HOME") {
+			t.Errorf("%s: error should name MIRA_LAB_HOME: %v", c.name, err)
 		}
 	}
 }
@@ -746,5 +750,123 @@ func TestEveryRunUsesAFreshDir(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(h.e.dir("mira-t0-fixture")); len(ents) != 0 {
 		t.Errorf("stop must remove every run dir: %v", ents)
+	}
+}
+
+// courseEngine turns the harness engine into the engine of the fixture course id, with progress below the home.
+func courseEngine(t *testing.T, h *harness, id string) {
+	t.Helper()
+	labs, err := labspec.LoadCourse(os.DirFS("../../testdata/courses/"+id+"/labs"), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.e.Labs, h.e.Course = labs, id
+	h.e.Progress = &course.File{Path: filepath.Join(h.e.Home, "courses", id, "progress.json")}
+}
+
+func TestStartRecordsCourse(t *testing.T) {
+	h := newHarness(t)
+	courseEngine(t, h, "beta")
+	if err := h.e.Start(context.Background(), "m1-hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	st, err := h.e.Store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := st.ActiveIn("ctx")
+	if a == nil || a.Course != "beta" || a.Name != "mira-beta-m1-hello" {
+		t.Fatalf("active = %+v", a)
+	}
+	p, err := h.e.Progress.Load()
+	if err != nil || p.Labs["m1-hello"] == nil {
+		t.Errorf("beta progress: %v %v", p, err)
+	}
+	if _, err := os.Stat(filepath.Join(h.e.Home, "courses", "alpha", "progress.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("alpha progress: %v", err)
+	}
+}
+
+func TestDefaultNameWithoutCourseUnchanged(t *testing.T) {
+	h := newHarness(t)
+	if err := h.e.Start(context.Background(), h.e.Labs[0].ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if want := "mira-" + h.e.Labs[0].ID; len(h.clab.deployed) != 1 || h.clab.deployed[0] != want {
+		t.Errorf("deployed %v, want %s", h.clab.deployed, want)
+	}
+}
+
+func TestActiveRefusesOtherCourse(t *testing.T) {
+	h := newHarness(t)
+	courseEngine(t, h, "beta")
+	if err := h.e.Start(context.Background(), "m1-hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	courseEngine(t, h, "alpha")
+	_, _, err := h.e.Check(context.Background(), "")
+	if !errors.Is(err, ErrOtherCourse) || !strings.Contains(err.Error(), "beta/m1-hello") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Start re-reads the labs under the engine lock, so a course removed or upgraded meanwhile is never deployed stale.
+func TestStartUsesFreshLabs(t *testing.T) {
+	h := newHarness(t)
+	courseEngine(t, h, "beta")
+	h.e.Fresh = func() ([]*labspec.Lab, error) { return nil, errors.New("course beta is not installed") }
+	err := h.e.Start(context.Background(), "m1-hello", "")
+	if err == nil || !strings.Contains(err.Error(), "not installed") || len(h.clab.deployed) != 0 {
+		t.Errorf("err = %v, deployed %v", err, h.clab.deployed)
+	}
+}
+
+// stop --force on a lab the engine cannot destroy (its course is missing or broken) still removes its containers.
+func TestStopForceRemovesContainersWithoutCourse(t *testing.T) {
+	h := newHarness(t)
+	courseEngine(t, h, "beta")
+	if err := h.e.Start(context.Background(), "m1-hello", ""); err != nil {
+		t.Fatal(err)
+	}
+	h.e.Labs = nil // the course is gone
+	if err := h.e.Stop(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if h.clab.removed != 1 || h.clab.alive {
+		t.Errorf("removed %d, alive %v", h.clab.removed, h.clab.alive)
+	}
+}
+
+func TestForgetProgressByAlias(t *testing.T) {
+	for _, name := range []string{"m1", "M1-HELLO"} {
+		h := newHarness(t)
+		courseEngine(t, h, "beta")
+		p := course.NewProgress()
+		p.Labs["m1-hello"], p.Labs["m2-world"] = &course.LabProgress{}, &course.LabProgress{}
+		if err := h.e.Progress.Save(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.e.ForgetProgress(context.Background(), name); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := h.e.Progress.Load(); err != nil || p.Labs["m1-hello"] != nil || p.Labs["m2-world"] == nil {
+			t.Errorf("forget %s: %v %v", name, p, err)
+		}
+	}
+}
+
+func TestActiveWithoutRecordedCourse(t *testing.T) {
+	h := newHarness(t)
+	if err := h.e.Start(context.Background(), h.e.Labs[0].ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	courseEngine(t, h, "beta")
+	const want = "no course recorded for the active lab; run mira lab stop --force"
+	if _, _, err := h.e.Check(context.Background(), ""); err == nil || err.Error() != want {
+		t.Errorf("err = %v", err)
+	}
+	h.e.Course, h.e.Labs = "", nil
+	if _, _, err := h.e.Check(context.Background(), ""); err == nil || err.Error() != want {
+		t.Errorf("without a course: %v", err)
 	}
 }

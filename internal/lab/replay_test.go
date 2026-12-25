@@ -417,3 +417,24 @@ func TestResumeSeedsHintCountersFromRecord(t *testing.T) {
 		t.Fatalf("hints %v", st.Active["ctx"].Hints)
 	}
 }
+
+// A lab of a course is named <course>/<lab> in what the learner reads.
+func TestActiveLabIsNamedWithItsCourse(t *testing.T) {
+	h, _, _ := taggedHarness(t)
+	h.e.Course = "alpha"
+	ctx := context.Background()
+	if err := h.e.Start(ctx, "t0-fixture", ""); err != nil {
+		t.Fatal(err)
+	}
+	const want = "lab alpha/t0-fixture is already active"
+	if err := h.e.Start(ctx, "t0-fixture", ""); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("start: %v", err)
+	}
+	if _, err := h.e.Resume(ctx, ""); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("resume: %v", err)
+	}
+	h.out.Reset()
+	if err := h.e.Status(ctx); err != nil || !strings.HasPrefix(h.out.String(), "Lab:      alpha/t0-fixture (") {
+		t.Errorf("status: %q %v", h.out.String(), err)
+	}
+}

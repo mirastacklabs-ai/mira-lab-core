@@ -3,17 +3,25 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
+	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/catalog"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/course"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
 	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
@@ -21,6 +29,10 @@ import (
 
 // courseBackend is what the course commands need from the lab engine (a fake in tests).
 type courseBackend interface {
+	// Course is the id and title of the course the commands act on.
+	Course() (id, title string)
+	// MakeCurrent makes it the current course.
+	MakeCurrent() error
 	Labs() []*labspec.Lab
 	Progress() (*course.Progress, error)
 	Resume(ctx context.Context, labID string, telemetry bool) (string, error)
@@ -31,7 +43,16 @@ type courseBackend interface {
 	Confirm(prompt string) bool
 }
 
-type engineBackend struct{ *lab.Engine }
+type engineBackend struct {
+	*lab.Engine
+	cat    *catalog.Catalog
+	course *catalog.Course
+}
+
+func (b engineBackend) Course() (string, string) { return b.course.ID, b.course.Title }
+
+// MakeCurrent takes the home lock, so it must run after the engine call that held it.
+func (b engineBackend) MakeCurrent() error { return b.cat.SetCurrent(b.course.ID) }
 
 // Resume starts the lab with or without the telemetry nodes, like `mira lab start` (only Start reads the flag).
 func (b engineBackend) Resume(ctx context.Context, labID string, telemetry bool) (string, error) {
@@ -55,87 +76,168 @@ func (b engineBackend) ActiveLab() (string, error) {
 func (b engineBackend) Confirm(p string) bool { return b.Engine.Confirm != nil && b.Engine.Confirm(p) }
 
 // newCourse builds the `mira course` command tree on the real engine.
-func newCourse(o Options, out io.Writer, tty bool) *cobra.Command {
+func newCourse(o Options, st streams, tty bool) *cobra.Command {
 	var dockerContext string
 	var noColor bool
-	return newCourseWith(out, func() (courseBackend, error) {
-		e, err := newEngine(o, out, dockerContext, tty && !noColor)
+	backend := func(courseID, name string, onActive bool) (courseBackend, string, error) {
+		cat, err := openCatalog(o, os.Getenv)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		return engineBackend{e}, nil
-	}, func(root *cobra.Command) {
+		var c, active *catalog.Course
+		if onActive {
+			if active, err = courseForActive(cat, dockerContextFor(dockerContext, os.Getenv)); err != nil {
+				return nil, "", err
+			}
+		}
+		switch {
+		case active != nil: // the command targets the running lab
+			if courseID != "" && !strings.EqualFold(courseID, active.ID) {
+				st, err := lab.Store{Path: cat.Layout.State()}.Load()
+				if err != nil {
+					return nil, "", err
+				}
+				if a := st.ActiveIn(dockerContextFor(dockerContext, os.Getenv)); a != nil {
+					return nil, "", fmt.Errorf("--course %s disagrees with the active lab %s/%s", courseID, a.Course, a.Lab)
+				}
+				return nil, "", fmt.Errorf("--course %s disagrees with the active course %s", courseID, active.ID)
+			}
+			c, err = active, usable(active)
+		case name != "": // the lab says which course
+			if name, err = qualify(courseID, name); err != nil {
+				return nil, "", err
+			}
+			var l *labspec.Lab
+			if c, l, err = resolveLab(cat, name); err == nil {
+				name = l.ID
+			}
+		case courseID != "":
+			c, err = namedCourse(cat, courseID)
+		default:
+			if c, err = currentCourse(cat); err == nil && c == nil {
+				err = noCourse(cat)
+			}
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		e, err := newEngine(o, c, st, dockerContext, tty && !noColor)
+		if err != nil {
+			return nil, "", err
+		}
+		return engineBackend{e, cat, c}, name, nil
+	}
+	return newCourseWith(st, newCourseManage(o, st), backend, func(root *cobra.Command) {
 		root.PersistentFlags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)")
 		root.PersistentFlags().BoolVar(&noColor, "no-color", false, "disable colored output")
 	})
 }
 
-func newCourseWith(out io.Writer, backend func() (courseBackend, error), flags func(*cobra.Command)) *cobra.Command {
-	var asJSON, yes, noTelemetry bool
-	var format, outFile string
+// backendFunc builds the backend of the course with courseID ("" = the current one), or, when lab is given, of that
+// lab's course; it returns the lab's plain id. With onActive the course of the active lab, if any, is the one.
+type backendFunc func(courseID, lab string, onActive bool) (courseBackend, string, error)
 
-	// run builds the backend and a context cancelled by SIGINT/SIGTERM.
-	run := func(f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
+// newCourseWith builds the command tree on backend; manage are the commands on the installed courses.
+func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, flags func(*cobra.Command)) *cobra.Command {
+	out := st.out
+	var asJSON, yes, noTelemetry bool
+	var format, outFile, courseID string
+
+	// signals runs f with a context cancelled by SIGINT/SIGTERM.
+	signals := func(f func(ctx context.Context) error) error {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return f(ctx)
+	}
+	// runOn builds the backend of the selected course (onActive: of the active lab's) and runs f.
+	runOn := func(onActive bool, f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
 		return func(_ *cobra.Command, args []string) error {
-			b, err := backend()
+			b, _, err := backend(courseID, "", onActive)
 			if err != nil {
 				return err
 			}
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			return f(ctx, b, args)
+			return signals(func(ctx context.Context) error { return f(ctx, b, args) })
 		}
 	}
+	run := func(f func(ctx context.Context, b courseBackend, args []string) error) func(*cobra.Command, []string) error {
+		return runOn(false, f)
+	}
+	// progressMap is the curriculum map of the backend's course.
+	progressMap := func(b courseBackend) (course.Map, *course.Progress, error) {
+		p, err := b.Progress()
+		if err != nil {
+			return course.Map{}, nil, err
+		}
+		m := course.BuildMap(b.Labs(), p)
+		m.Course, m.Title = b.Course()
+		return m, p, nil
+	}
 
-	root := &cobra.Command{Use: "course", Short: "Show your progress through the RDMA course", Args: cobra.NoArgs,
-		RunE: run(func(_ context.Context, b courseBackend, _ []string) error {
-			p, err := b.Progress()
-			if err != nil {
+	root := &cobra.Command{Use: "course", Short: "Show your progress through a course", Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			err := run(func(_ context.Context, b courseBackend, _ []string) error {
+				m, _, err := progressMap(b)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					enc := json.NewEncoder(out)
+					enc.SetIndent("", "  ")
+					return enc.Encode(m)
+				}
+				_, err = io.WriteString(out, courseText(m))
 				return err
+			})(c, args)
+			var none noCourseError
+			if errors.As(err, &none) { // nothing to show is not a failure
+				_, err = fmt.Fprintln(out, none.msg)
 			}
-			m := course.BuildMap(b.Labs(), p)
-			if asJSON {
-				enc := json.NewEncoder(out)
-				enc.SetIndent("", "  ")
-				return enc.Encode(m)
-			}
-			_, err = io.WriteString(out, courseText(m))
 			return err
-		})}
+		}}
 	root.Flags().BoolVar(&asJSON, "json", false, "emit JSON")
 	if flags != nil {
 		flags(root)
 	}
 
 	resume := &cobra.Command{Use: "resume [lab]", Short: "Start a lab and replay earlier tasks so you land on the current one", Args: cobra.MaximumNArgs(1),
-		RunE: run(func(ctx context.Context, b courseBackend, args []string) error {
-			id := ""
+		RunE: func(_ *cobra.Command, args []string) error {
+			name := ""
 			if len(args) == 1 {
-				id = args[0]
+				name = args[0]
 			}
-			task, err := b.Resume(ctx, id, !noTelemetry)
+			b, id, err := backend(courseID, name, false)
 			if err != nil {
 				return err
 			}
-			active, err := b.ActiveLab()
-			if err != nil {
-				return err
-			}
-			return writeResumed(out, b.Labs(), active, task)
-		})}
+			return signals(func(ctx context.Context) error {
+				task, err := b.Resume(ctx, id, !noTelemetry)
+				if err != nil {
+					return err
+				}
+				if name != "" {
+					if err := b.MakeCurrent(); err != nil {
+						_, _ = fmt.Fprintf(st.err, "warning: could not change the current course: %v\n", err)
+					}
+				}
+				active, err := b.ActiveLab()
+				if err != nil {
+					return err
+				}
+				return writeResumed(out, b.Labs(), active, task)
+			})
+		}}
 
 	resume.Flags().BoolVar(&noTelemetry, "no-telemetry", false, "do not add the VictoriaMetrics and Grafana nodes")
 
 	redo := &cobra.Command{Use: "redo <task>", Short: "Reset the active lab and redo a task from a clean state", Args: cobra.ExactArgs(1),
-		RunE: run(func(ctx context.Context, b courseBackend, args []string) error { return b.RedoTask(ctx, args[0]) })}
+		RunE: runOn(true, func(ctx context.Context, b courseBackend, args []string) error { return b.RedoTask(ctx, args[0]) })}
 
 	export := &cobra.Command{Use: "export", Short: "Export a progress summary (markdown or JSON)", Args: cobra.NoArgs,
 		RunE: run(func(_ context.Context, b courseBackend, _ []string) error {
-			p, err := b.Progress()
+			m, p, err := progressMap(b)
 			if err != nil {
 				return err
 			}
-			m := course.BuildMap(b.Labs(), p)
 			var data []byte
 			switch format {
 			case "md":
@@ -157,25 +259,45 @@ func newCourseWith(out io.Writer, backend func() (courseBackend, error), flags f
 	export.Flags().StringVarP(&outFile, "output", "o", "", "write to this file instead of stdout")
 
 	forget := &cobra.Command{Use: "forget [lab]", Short: "Delete recorded progress for a lab (or for all labs)", Args: cobra.MaximumNArgs(1),
-		RunE: run(func(ctx context.Context, b courseBackend, args []string) error {
-			id, what := "", "ALL recorded course progress"
+		RunE: func(_ *cobra.Command, args []string) error {
+			id, qualified := "", ""
 			if len(args) == 1 {
 				id = args[0]
-				what = "the recorded progress of " + id
+				if strings.Contains(id, "/") {
+					qualified = id // names its course, like resume
+				}
+			}
+			b, labID, err := backend(courseID, qualified, false)
+			if err != nil {
+				return err
+			}
+			if qualified != "" {
+				id = labID
+			}
+			course, _ := b.Course()
+			what := "all recorded progress of course " + course
+			if id != "" {
+				what = "the recorded progress of " + course + "/" + id
 			}
 			if !yes && !b.Confirm("Delete "+what+"? This cannot be undone. [y/N] ") {
 				_, err := fmt.Fprintln(out, "Nothing deleted.")
 				return err
 			}
-			if err := b.ForgetProgress(ctx, id); err != nil {
+			return signals(func(ctx context.Context) error {
+				if err := b.ForgetProgress(ctx, id); err != nil {
+					return err
+				}
+				_, err := fmt.Fprintf(out, "Deleted %s.\n", what)
 				return err
-			}
-			_, err := fmt.Fprintf(out, "Deleted %s.\n", what)
-			return err
-		})}
+			})
+		}}
 	forget.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
 
+	for _, c := range []*cobra.Command{root, resume, redo, export, forget} {
+		c.Flags().StringVar(&courseID, "course", "", "course to act on (default: the current one)")
+	}
 	root.AddCommand(resume, redo, export, forget)
+	root.AddCommand(manage...)
 	return root
 }
 
@@ -202,7 +324,7 @@ func writeResumed(out io.Writer, labs []*labspec.Lab, labID, task string) error 
 
 func courseText(m course.Map) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Course: %d of %d labs done", m.Done, m.Total)
+	fmt.Fprintf(&b, "%s (%s): %d of %d labs done", m.Title, m.Course, m.Done, m.Total)
 	if m.Hints > 0 {
 		fmt.Fprintf(&b, ", %d hints used", m.Hints)
 	}
@@ -236,4 +358,189 @@ func courseText(m course.Map) string {
 	}
 	b.WriteString("\n✓ done  ◐ in progress  ○ not started  ◆ has assisted checks\n")
 	return b.String()
+}
+
+// How long `course add` waits for a server, and for a whole download. The body has no shorter limit of its own, so a
+// large course on a slow line is not cut; the installer caps its size.
+const (
+	downloadHeaderTimeout = 30 * time.Second
+	downloadDeadline      = 10 * time.Minute
+)
+
+// downloadClient bounds the TLS handshake and the wait for the response headers by d.
+func downloadClient(d time.Duration) *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSHandshakeTimeout, t.ResponseHeaderTimeout = d, d
+	return &http.Client{Transport: t}
+}
+
+// newCourseManage builds the commands on the installed courses: list, add, use and remove.
+func newCourseManage(o Options, st streams) []*cobra.Command {
+	out := st.out
+	installer := func(layout catalog.Layout) catalog.Installer {
+		i := catalog.Installer{Layout: layout, CoreVersion: coreVersion(o.Build.withDefaults(), readBuildInfo),
+			Get: catalog.HTTPSGet(downloadClient(downloadHeaderTimeout)), Warn: st.err}
+		if o.Course.Labs != nil {
+			i.EmbeddedID = o.Course.ID
+		}
+		return i
+	}
+	signals := func(f func(ctx context.Context) error) error {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return f(ctx)
+	}
+
+	var asJSON bool
+	list := &cobra.Command{Use: "list", Short: "List the installed courses", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			cat, err := openCatalog(o, os.Getenv)
+			if err != nil {
+				return err
+			}
+			return writeCourses(out, cat, asJSON)
+		}}
+	list.Flags().BoolVar(&asJSON, "json", false, "emit JSON")
+
+	add := &cobra.Command{Use: "add <dir|file.tar.gz|https-url|name>", Short: "Install or upgrade a course", Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			layout, err := homeLayout(os.Getenv)
+			if err != nil {
+				return err
+			}
+			src, err := catalog.ParseSource(args[0], os.Stat)
+			if err != nil {
+				return err
+			}
+			return signals(func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, downloadDeadline)
+				defer cancel()
+				res, err := installer(layout).Add(ctx, src)
+				if err != nil {
+					return err
+				}
+				c := res.Course
+				if res.Previous != "" {
+					_, err = fmt.Fprintf(out, "Updated %s %s -> %s (progress kept)\n", c.ID, res.Previous, c.Version)
+				} else {
+					noun := "labs"
+					if len(c.Labs) == 1 {
+						noun = "lab"
+					}
+					_, err = fmt.Fprintf(out, "Installed %s %s (%d %s) from %s\n", c.ID, c.Version, len(c.Labs), noun, c.Source)
+				}
+				if err != nil {
+					return err
+				}
+				// Make it current if none is set. A built-in course is current without being set.
+				if o.Course.Labs != nil {
+					return nil
+				}
+				if _, err := os.Lstat(layout.Current()); !errors.Is(err, fs.ErrNotExist) {
+					return err
+				}
+				cat, err := openCatalog(o, os.Getenv)
+				if err != nil {
+					return err
+				}
+				return cat.SetCurrent(c.ID)
+			})
+		}}
+
+	use := &cobra.Command{Use: "use <id>", Short: "Select the current course", Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			cat, err := openCatalog(o, os.Getenv)
+			if err != nil {
+				return err
+			}
+			c, err := namedCourse(cat, args[0])
+			if err != nil {
+				return err
+			}
+			if err := cat.SetCurrent(c.ID); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(out, "Current course: %s\n", c.ID)
+			return err
+		}}
+
+	var purge, yes bool
+	remove := &cobra.Command{Use: "remove <id>", Short: "Uninstall a course (keeps your progress)", Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			layout, err := homeLayout(os.Getenv)
+			if err != nil {
+				return err
+			}
+			id := strings.ToLower(args[0])
+			if purge && !yes && !st.confirm("Delete course "+id+" and its recorded progress? This cannot be undone. [y/N] ") {
+				_, err := fmt.Fprintln(out, "Nothing deleted.")
+				return err
+			}
+			return signals(func(ctx context.Context) error {
+				if err := installer(layout).Remove(ctx, id, purge); err != nil {
+					return err
+				}
+				if purge {
+					_, err = fmt.Fprintf(out, "Removed %s and its progress\n", id)
+				} else {
+					_, err = fmt.Fprintf(out, "Removed %s (progress kept in %s)\n", id, layout.Progress(id))
+				}
+				return err
+			})
+		}}
+	remove.Flags().BoolVar(&purge, "purge", false, "also delete the recorded progress")
+	remove.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+
+	return []*cobra.Command{list, add, use, remove}
+}
+
+// courseRow is one course of `mira course list`.
+type courseRow struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Version  string `json:"version,omitempty"`
+	Labs     int    `json:"labs"`
+	Source   string `json:"source"`
+	Current  bool   `json:"current"`
+	Embedded bool   `json:"embedded,omitempty"`
+	Error    string `json:"error,omitempty"` // a broken install
+}
+
+func writeCourses(out io.Writer, cat *catalog.Catalog, asJSON bool) error {
+	// A broken current course marks none; its row says what is wrong.
+	current, _ := cat.Current()
+	rows := []courseRow{}
+	for _, c := range cat.Courses {
+		r := courseRow{ID: c.ID, Title: c.Title, Version: c.Version, Labs: len(c.Labs), Source: c.Source,
+			Current: current != nil && current.ID == c.ID, Embedded: c.Embedded}
+		if c.Embedded {
+			r.Source = "embedded"
+		}
+		if c.Err != nil {
+			r.Error = strings.ReplaceAll(c.Err.Error(), "\n", "; ")
+		}
+		rows = append(rows, r)
+	}
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rows)
+	}
+	if len(rows) == 0 {
+		_, err := fmt.Fprintln(out, noCourse(cat))
+		return err
+	}
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "  ID\tTITLE\tVERSION\tLABS\tSOURCE")
+	for _, r := range rows {
+		mark, labs := " ", strconv.Itoa(r.Labs)
+		if r.Current {
+			mark = "*"
+		}
+		if r.Error != "" {
+			labs = "broken: " + r.Error
+		}
+		_, _ = fmt.Fprintf(tw, "%s %s\t%s\t%s\t%s\t%s\n", mark, r.ID, r.Title, cmp.Or(r.Version, "-"), labs, r.Source)
+	}
+	return tw.Flush()
 }

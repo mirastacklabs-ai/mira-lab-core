@@ -1,6 +1,8 @@
 module github.com/mirastacklabs-ai/mira-lab-core
 
-go 1.26.11
+go 1.26.0
+
+toolchain go1.26.11
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1

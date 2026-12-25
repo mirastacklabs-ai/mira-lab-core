@@ -4,6 +4,7 @@ Engine for new Mira courses (compute first): the `mira` CLI, lab engine, panel, 
 Copied from clab-mira-rdma@5a4552a, which keeps its own engine. Never change that repo from here.
 
 - Design and milestones: [concept.md](concept.md). Plans: [docs/plans/](docs/plans/). Read before design work.
+- **Resume from [docs/handoff.md](docs/handoff.md)**: status, next steps, rulings and deferred minors.
 - Overview, course wiring and the RDMA-defaults ledger: [README.md](README.md).
 
 ## Golden rule: the main session orchestrates
@@ -31,8 +32,9 @@ With no work in progress: everything committed and pushed, no stray branches or 
 
 - Public API: only `app` and `labspec` are public; course repos import nothing else. Everything new goes under
   `internal/`.
-- Copied goldens change only with a stated reason in the commit. `tools/golden-check.sh` is the C0 proof of
-  byte-identity with clab-mira-rdma@5a4552a; it stops applying to a package once C1/C2 changes it on purpose.
+- Testdata copied from clab-mira-rdma@5a4552a stays byte-identical: `tools/golden-check.sh` proves it and fails on
+  any other file in those directories. It stops applying to a package once C2 changes it on purpose.
+- New goldens go only in `app/testdata/cli/`; test courses in `testdata/courses/`.
 - Put an SPDX header on every source file. Contributions under DCO: `git commit -s`.
 - Secrets only in gitignored `.env.local`. Stage files by name (no `git add .` / `-A`). Branch off `main`;
   confirm before pushing.

@@ -21,6 +21,7 @@ import (
 // Active is the running lab of one docker context.
 type Active struct {
 	Lab     string         `json:"lab"`
+	Course  string         `json:"course,omitempty"`
 	Name    string         `json:"name"` // containerlab name
 	Context string         `json:"context"`
 	Started time.Time      `json:"started"`
@@ -50,7 +51,7 @@ type CheckRecord struct {
 	Time   time.Time `json:"time"`
 }
 
-// State is the content of $MIRA_HOME/state.json: at most one active lab per docker context.
+// State is the content of $MIRA_LAB_HOME/state.json: at most one active lab per docker context.
 type State struct {
 	Active map[string]*Active `json:"active"`
 }
@@ -62,6 +63,9 @@ func key(ctx string) string {
 	}
 	return ctx
 }
+
+// ActiveIn returns the active lab of a docker context ("" is the current context), or nil.
+func (s State) ActiveIn(dockerContext string) *Active { return s.Active[key(dockerContext)] }
 
 // Store reads and writes the state file.
 type Store struct{ Path string }
