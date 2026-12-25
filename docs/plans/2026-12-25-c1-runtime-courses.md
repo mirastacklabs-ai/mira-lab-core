@@ -1,5 +1,7 @@
 # C1: Runtime Courses Implementation Plan
 
+<!-- markdownlint-disable MD038 -- prompt strings in code spans end with a space on purpose -->
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** One `mira` binary runs any number of courses side by side. Courses are installed at runtime (`mira course add`), every lab has a namespaced id (`compute/m1`), and each course keeps its own progress and curriculum map under core's own home. clab-mira-rdma's `~/.mira` is never read or written. Core releases its own `mira` binary, so a course repo can hold content only.
