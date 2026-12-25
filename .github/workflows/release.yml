@@ -5,11 +5,14 @@ name: release
 # linux/amd64 + linux/arm64 archives, checksums.txt and SPDX SBOMs, cosign signs checksums.txt keylessly (GitHub OIDC,
 # Sigstore bundle), and a draft GitHub release is created. After the signature and checksums verify, the `image` job
 # pushes, signs and verifies mira-host-exporter on ghcr.io; `publish` then publishes the release, only once that image
-# can be pulled anonymously, and moves `:latest` when the tag is the highest stable version
-# (prerelease automatically for -rc/-alpha/-beta tags; only other tags become "latest").
+# digest can be pulled anonymously. One decision, "is this tag the highest stable version on the remote", sets both
+# GitHub "Latest" and the image's `:latest`. Prereleases (-rc/-alpha/-beta) are never latest. `publish` jobs of all
+# tags run one at a time, so an older tag cannot move `:latest` after a newer one.
 # Recovery: the release stays a draft until `publish` passes. If the `release` job fails, delete the draft on GitHub,
 # keep the tag, and re-run the workflow. If only `image` or `publish` fails, keep the draft and use "Re-run failed
-# jobs". A new ghcr package starts private: make it public (Package settings → Change visibility), then re-run.
+# jobs". A new ghcr package starts private, so the first release stays a draft until you make it public (Package
+# settings → Change visibility) and re-run the failed jobs. GitHub keeps only one waiting job per concurrency group:
+# if several tags pile up, a cancelled `publish` is re-run the same way.
 # Dry run locally: `make release-snapshot`. Uses only the default GITHUB_TOKEN; no secrets needed.
 # Go: setup-go installs exactly the `toolchain` of go.mod and GOTOOLCHAIN=local keeps goreleaser on it; the snapshot
 # target pins the same version (GO_VERSION in the Makefile), so snapshot and release build alike.
@@ -105,7 +108,6 @@ jobs:
       IMAGE: ghcr.io/mirastacklabs-ai/mira-host-exporter
     outputs:
       digest: ${{ steps.push.outputs.digest }}
-      semver: ${{ steps.version.outputs.semver }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,19 +171,37 @@ jobs:
     needs: [release, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # One publish at a time across all tags (the workflow-level group is per tag).
+    concurrency:
+      group: release-latest
+      cancel-in-progress: false
     permissions:
       contents: write # publish the draft release
       packages: write # move :latest
     env:
       IMAGE: ghcr.io/mirastacklabs-ai/mira-host-exporter
-      SEMVER: ${{ needs.image.outputs.semver }}
       DIGEST: ${{ needs.image.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # every tag, to find the highest stable version
-          fetch-tags: true
+
+      # Decided once, from the remote's tags as they are now (not as checked out), inside the serialized job.
+      - name: Is this the highest stable version
+        id: rank
+        run: |
+          set -euo pipefail
+          # stdin: tag names; $1: the tag. A tag with "-" is a prerelease and never the highest.
+          is_highest() {
+            local top
+            top=$(grep -v -- - | sort -V | tail -1 || true)
+            [[ "$top" == "$1" ]]
+          }
+          tags=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||') # pipefail: a failed ls-remote fails
+          highest=false
+          if is_highest "$GITHUB_REF_NAME" <<<"$tags"; then highest=true; fi
+          echo "$GITHUB_REF_NAME highest stable: $highest"
+          echo "highest=$highest" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -189,7 +209,7 @@ jobs:
       - name: The image must be public
         run: |
           docker logout ghcr.io || true
-          docker buildx imagetools inspect "$IMAGE:$SEMVER" || {
+          docker buildx imagetools inspect "$IMAGE@$DIGEST" || {
             echo "::error::make the ghcr package mira-host-exporter public (Package settings → Change visibility), then re-run failed jobs"
             exit 1
           }
@@ -198,11 +218,12 @@ jobs:
       - name: Publish the verified release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HIGHEST: ${{ steps.rank.outputs.highest }}
         run: |
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             gh release edit "$GITHUB_REF_NAME" --draft=false
           else
-            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+            gh release edit "$GITHUB_REF_NAME" --draft=false --latest="$HIGHEST"
           fi
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -213,11 +234,5 @@ jobs:
 
       # Last, so `latest` only ever names a signed, verified image of the highest stable version.
       - name: Tag latest
-        run: |
-          set -euo pipefail
-          highest=$(git tag -l 'v*' | grep -v - | sort -V | tail -1 || true)
-          if [[ "$highest" != "$GITHUB_REF_NAME" ]]; then
-            echo "$GITHUB_REF_NAME is not the highest stable version (${highest:-none}): latest stays"
-            exit 0
-          fi
-          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"
+        if: steps.rank.outputs.highest == 'true'
+        run: docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"
