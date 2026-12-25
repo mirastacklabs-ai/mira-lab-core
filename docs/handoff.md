@@ -1,8 +1,8 @@
 # Handoff
 
-Last updated 2026-12-25 13:45. Start here when resuming. **Paused mid-C1** (the user's Mac went offline).
-C0 is merged and tagged `v0.1.0`. C1 is on branch `c1-runtime-courses` (pushed, no PR yet). All C1 tasks up to
-the real-lab smoke are done. Left: re-review the last fix commit, run the gate, then PR, merge, tag `v0.2.0`, release.
+Last updated 2026-12-25 15:20. Start here when resuming. **C1 is complete and in its PR.** C0 is merged and tagged
+`v0.1.0`. All C1 tasks, the gate and the final whole-branch review are done; the final fix wave is re-reviewed.
+Left: PR #4 CI, squash-merge, tag `v0.2.0`, watch the release, then plan C2.
 
 ## Ground rules (user decisions, 2026-12-25)
 
@@ -33,36 +33,23 @@ C1 plan: [plans/2026-12-25-c1-runtime-courses.md](plans/2026-12-25-c1-runtime-co
 | 4–5 catalog, `course add/remove` | `54cfaae` `0492e6a`, fix `d411292` | Opus security review; clean after 1 round |
 | 6–8 engine, `app` lab and course commands | `649cc3c` `e54fb55` `4a0955c` | Clean |
 | Review fixes, 9 panel/MCP, 10 goldens + exit test, 11 release, 12 docs | `9bfddc5` `9ec7081` `deb60c9` `a449f88` `456e098` | Opus review: 0 P0/P1, 1 P2 + 8 P3 |
-| Fix round 1 for 9–12 | `a314d49` | **Not yet re-reviewed** |
+| Fix round 1 for 9–12 | `a314d49` | Re-reviewed: clean |
+| Final review (Opus) fix wave: tutor refresh, named forget prompt, first-run hint, `<course>/<lab>` messages, download timeout | `077752c` | Re-reviewed |
 | 13 real-lab smoke, arm64 | no commit | **Passed** (below) |
 
 ## Resume here
 
-1. **Scoped re-review of `a314d49`** (from `456e098`). These are the findings it fixes:
-   - Q01: the release is a draft and is published only after the verify step (`gh release edit --draft=false --latest`).
-   - Q02: reproducible archive mtimes; recovery steps in the workflow header.
-   - Q03: the snapshot `main.version` isn't the last tag.
-   - Q04: `docs-ref-check` and `notices-check` also catch untracked or removed files.
-   - Q05: the Go standard library license is in THIRD_PARTY_NOTICES.
-   - Q06: nil guard in the `course redo --course` branch.
-   - Q07: README says "v0.2.0 (tagged when C1 merges)".
-   - Q08: neutral doctor CPU text, or a ledger row if a golden covers it.
-   - Q09: `TestTwoCoursesSideBySide` asserts before the forget.
-
-   The implementer reported nothing for this round before it was stopped. Check each item in the diff, and rerun
-   `make DOCKER="docker --context colima" lint lint-sh lint-actions spdx-check go-test go-lint go-vet-darwin docs-ref-check notices-check`
-   plus `tools/golden-check.sh ../clab-mira-rdma 5a4552a`.
-2. **Task 14, the gate.** Run its brief from the plan. The grep for `.mira"` must exclude the refusal guard in
-   `internal/lab/engine.go` (ruling).
-3. **Task 15.**
-   1. Open the PR, titled "C1: runtime courses, per-course progress, core releases mira". The body ends with the
-      Claude Code line.
-   2. Wait for CI to go green, then squash-merge. Every per-task trailer names the implementing model (Sonnet 5.6);
-      the squash message carries `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-   3. Tag `v0.2.0` on `main`, then watch `release.yml`: draft → verify → publish, 3 archives, 3 SBOMs, a cosign bundle.
-   4. Verify `go list -m github.com/mirastacklabs-ai/mira-lab-core@v0.2.0` in a container.
-4. **Task 16.** Delete the branch locally and on GitHub. Remove `.superpowers/sdd/2026-12-25-c1-runtime-courses`
-   after copying its deferred minors into the C2 plan.
+1. Done: the re-review of `a314d49`, the Task 14 gate (lint, tests, build, docs and notices checks, golden-check 70
+   identical, 21 modules identical to `main`, the `~/.mira` grep finds only the refusal guard), the final Opus review
+   (0 P0/P1) and its fix wave `077752c`.
+2. **Task 15**: wait for CI on the C1 PR, then squash-merge with the `Co-Authored-By: Claude Opus 5.5` trailer. Tag
+   `v0.2.0` on `main` and watch `release.yml` (draft → verify → publish: 3 archives, 3 SBOMs, a cosign bundle). Check
+   `mira version` from the darwin archive and `go list -m …@v0.2.0`. The release notes say **`app.Course.ID` is now
+   required whenever `Labs` is set** (breaking for course binaries built on v0.1.0).
+3. **Task 16**: delete the branch, and remove `.superpowers/sdd/2026-12-25-c1-runtime-courses` after carrying the
+   deferred minors below into the C2 plan.
+4. **Dependabot PRs #2 (`golang.org/x/sys` 0.51.0) and #3 (`spf13/pflag` 1.1.0)**: rebase onto the new `main`, wait
+   for green CI, merge.
 5. **Next: plan C2** (Opus), then compute K0. For K0:
    - its `course.yaml` needs `version:` and `core: ">=0.2.0"`;
    - labs need `telemetry: false` until F5, and image refs pinned in their topology files;
@@ -110,7 +97,7 @@ The smoke home was torn down, and no `clab-mira-*` containers remain. amd64 real
 
 ### Parked
 
-- `course add` holds the home lock during the download (up to 10 min), as the plan allows. `LockHome` prints a waiting message.
+- `course add` holds the home lock during the download (the body has a 10-minute deadline; connect and headers time out at 30 s), as the plan allows. `LockHome` prints a waiting message.
 - Container names can collide (course `a` + lab `b-c` vs course `a-b` + lab `c`). This is harmless: Start refuses existing names, and only one lab runs per docker context.
 
 ## Deferred minors (fold into C2 where they fit)
@@ -121,7 +108,11 @@ The smoke home was torn down, and no `clab-mira-*` containers remain. amd64 real
   - the failed-restore message points at a `.old-*` dir that the next `course add` sweeps;
   - `TestAddURL` has no `?query#frag`, so its redaction assertion can't fail;
   - `cleanName` refuses a whole tarball for a `:` or `\` even in paths that aren't installed.
-- Release (from the Tasks 9–12 review, if a314d49 didn't fully cover them): reproducible archives; document recovery.
+- `docs-ref-check` and `notices-check` also fail on staged-but-uncommitted regenerated files (CI is unaffected).
+- `gen-docs` doesn't clean `docs/reference/`, so a page it stopped producing still passes `docs-ref-check`.
+- The 10-minute body deadline of `course add` has no test of its own.
+- A panel or MCP server started with no course reports a newly current *broken* course's error, not the restart message.
+- The installed-course `ValidName` check runs at load. The embedded-course check was added in `077752c`.
 
 ## Environment notes
 
