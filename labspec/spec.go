@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package labspec defines the lab manifest (lab.yaml), loads labs from an fs.FS and validates them.
+// Package labspec is the lab.yaml format shared by every Mira course.
 package labspec
 
 import (

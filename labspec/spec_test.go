@@ -234,3 +234,10 @@ func TestCurriculumLabNeedsTeacherNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoadEmptyFS(t *testing.T) {
+	ls, err := Load(fstest.MapFS{})
+	if err != nil || len(ls) != 0 {
+		t.Errorf("Load(empty) = %d labs, err %v; want 0, nil", len(ls), err)
+	}
+}
