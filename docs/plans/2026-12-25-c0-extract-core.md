@@ -351,7 +351,7 @@ From this task until Task 14 Step 1, every rdma Go target needs `CORE_DIR=../mir
 ## Task 13: Core PR, merge, tag v0.1.0 (CORE; orchestrator, outward-facing)
 
 - [ ] **Step 1: Confirm, then push.** After orchestrator confirmation: `git -C CORE push -u origin c0-extract`.
-- [ ] **Step 2: Open the PR.** `gh pr create --repo mirastacklabs-ai/mira-lab-core --base main --head c0-extract --title "C0: extract the mira engine from clab-mira-rdma"`. Body: summary; public API (`app`, `labspec`); decisions 1–7; evidence (golden-check OK line, go-test/lint, rdma arm64 smoke-all summary from Task 12); the RDMA-defaults ledger link. Last line: `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Expected: `ci` green on both runners.
+- [ ] **Step 2: Open the PR.** `gh pr create --repo mirastacklabs-ai/mira-lab-core --base main --head c0-extract --title "C0: mira-lab-core as a standalone copy of clab-mira-rdma@5a4552a"`. Body: summary; public API (`app`, `labspec`); decisions 1–7; evidence (golden-check OK line, `OK cli-diff: 11 commands identical`, go-test/lint, CI); the RDMA-defaults ledger link. Last line: `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Expected: `ci` green on both runners.
 - [ ] **Step 3: The user merges.** Wait for the user's merge. Don't merge yourself.
 - [ ] **Step 4: Confirm, then tag.** After orchestrator confirmation: `git -C CORE switch main && git -C CORE pull --ff-only && git -C CORE tag -a v0.1.0 -m "mira-lab-core v0.1.0 (C0)" && git -C CORE push origin v0.1.0`.
 - [ ] **Step 5: Verify the module is fetchable.** `docker --context colima run --rm golang:1.26.11 go list -m github.com/mirastacklabs-ai/mira-lab-core@v0.1.0`. Expected: `github.com/mirastacklabs-ai/mira-lab-core v0.1.0`.
@@ -374,8 +374,8 @@ From this task until Task 14 Step 1, every rdma Go target needs `CORE_DIR=../mir
 - [ ] **Step 2: Open the PR.** `gh pr create --repo mirastacklabs-ai/clab-mira-rdma --base main --head c0-extract --title "C0: consume mira-lab-core v0.1.0 (no behaviour change)"`. Body: what moved (link core PR and tag), the wrapper, D86, evidence (the `cli-diff` OK line, no diff in docs-ref/notices/deps, the release-snapshot result, the full `smoke-all` summary for both arches), and "no tag or release in this PR". Last line: `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. Expected: `ci` green.
 - [ ] **Step 3: The user merges.** No rdma tag is cut.
 
-## Task 16: Clean workspace (both repos; orchestrator)
+## Task 16: Clean workspace (CORE; orchestrator)
 
-- [ ] **Step 1: Branches.** After both merges: `git switch main && git pull --ff-only && git branch -d c0-extract` in both repos. `git worktree list` shows only the main checkout. `git status --porcelain` is empty in both.
-- [ ] **Step 2: Leftovers.** `rm -rf /private/tmp/claude-501/c0 RDMA/.core RDMA/cli/bin RDMA/dist CORE/bin`. Delete `.smoke/` logs once their summaries are in the PR.
-- [ ] **Step 3: VMs and Docker.** `vm/colima/mira-vm.sh down` and `MIRA_ARCH=x86_64 vm/colima/mira-vm.sh down`. `docker context use colima`. `docker --context colima ps` shows no containers this work started. `pgrep -fl 'smoke-all|until grep'` is empty.
+- [ ] **Step 1: Branches.** After the merge: `git -C CORE switch main && git -C CORE pull --ff-only && git -C CORE branch -d c0-extract`. `git -C CORE worktree list` shows only the main checkout. `git -C CORE status --porcelain` is empty.
+- [ ] **Step 2: Leftovers.** `rm -rf CORE/.superpowers/c0-scratch CORE/.superpowers/rdma-base CORE/bin`. Then remove the scratch dirs left inside the colima VM (not `/private/tmp` on the host) through a throwaway container: `docker --context colima run --rm -v /private/tmp/claude-501:/t golang:1.26.11 rm -rf /t/c0`.
+- [ ] **Step 3: Docker.** `docker context use colima`. `docker --context colima ps` shows no containers this work started. `pgrep -fl 'until grep'` is empty.
