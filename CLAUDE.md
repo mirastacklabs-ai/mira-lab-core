@@ -33,7 +33,8 @@ With no work in progress: everything committed and pushed, no stray branches or 
 - Public API: only `app` and `labspec` are public; course repos import nothing else. Everything new goes under
   `internal/`.
 - Testdata copied from clab-mira-rdma@5a4552a stays byte-identical: `tools/golden-check.sh` proves it and fails on
-  any other file in those directories. It stops applying to a package once C2 changes it on purpose.
+  any other file in those directories. Retired: `internal/hostexporter/testdata` (C2 deleted the RDMA collectors);
+  golden-check lists it as retired.
 - New goldens go only in `app/testdata/cli/`; test courses in `testdata/courses/`.
 - Put an SPDX header on every source file. Contributions under DCO: `git commit -s`.
 - Secrets only in gitignored `.env.local`. Stage files by name (no `git add .` / `-A`). Branch off `main`;
