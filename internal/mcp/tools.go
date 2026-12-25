@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -17,6 +18,9 @@ import (
 
 // ErrDemoNotAsked is the tool error of demo_fix without learner_asked.
 const errDemoNotAsked = "demonstrations run only when the learner asks; ask them first"
+
+const announceFirst = "Before calling, tell the learner as text in your reply what changes, how long it runs and which " +
+	"tasks count as assisted (for apply: `task` and the current task)."
 
 type noInput struct{}
 
@@ -68,6 +72,15 @@ type redoInput struct {
 	Task string `json:"task" jsonschema:"task id to redo"`
 }
 
+// demoDone is the first line of a demo_fix result: the server states the mark and the duration itself.
+func demoDone(task string, took time.Duration) string {
+	d := "under 1s"
+	if took >= time.Second {
+		d = took.Round(time.Second).String()
+	}
+	return fmt.Sprintf("Task %s is now marked as assisted; the demo took %s.", task, d)
+}
+
 func boolp(b bool) *bool { return &b }
 
 func ann(readOnly, destructive, idempotent bool) *mcp.ToolAnnotations {
@@ -80,11 +93,14 @@ func text(s string) *mcp.CallToolResult {
 }
 
 func jsonText(v any) (*mcp.CallToolResult, any, error) {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // course text is read by a model, not a browser
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
 		return nil, nil, err
 	}
-	return text(string(b)), nil, nil
+	return text(strings.TrimSuffix(b.String(), "\n")), nil, nil
 }
 
 // fail maps backend errors to tool errors; a lock timeout becomes the "busy" error.
@@ -151,13 +167,17 @@ func (t *tutor) addTools(s *mcp.Server) {
 	b := t.b
 	mcp.AddTool(s, &mcp.Tool{Name: "course_status", Annotations: ann(true, false, false),
 		Description: "Course progress: every lab with its status, hints used and assisted checks, plus the active lab and " +
-			"current task. Call this first in a session to orient the learner."},
+			"current task. Its result carries the session rules (core_rules, and course_rules when the course has them): " +
+			"call it first in every session and follow them."},
 		func(_ context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, any, error) {
 			m, err := b.Course()
 			if err != nil {
 				return nil, nil, fail(err)
 			}
-			out := map[string]any{"course": m}
+			out := map[string]any{"course": m, "core_rules": instructions()}
+			if t.rules != "" {
+				out["course_rules"] = t.rules
+			}
 			if d, err := b.StatusDoc(); err == nil {
 				out["active_lab"] = d
 			}
@@ -182,7 +202,7 @@ func (t *tutor) addTools(s *mcp.Server) {
 		Description: "A lab's README, its tasks and checks, the teacher notes, or its real-vs-modelled section. " +
 			"Works for any lab, running or not."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in labInfoInput) (*mcp.CallToolResult, any, error) {
-			out, err := b.LabInfo(in.Lab, in.Part)
+			out, err := t.labInfo(in.Lab, in.Part)
 			return opResult(out, err)
 		})
 
@@ -242,8 +262,8 @@ func (t *tutor) addTools(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{Name: "apply", Annotations: ann(false, true, false),
 		Description: "DEMONSTRATION. Run one command on a lab node. It changes the lab and marks the task you name in " +
 			"task and the course's current task as assisted: their checks stop counting as learner passes and all their " +
-			"hints count as revealed. The result names every marked task (assisted: t1, t2). Use only when the learner asks you to do it; say what " +
-			"will change first."},
+			"hints count as revealed. The result names every marked task (assisted: t1, t2). Use only when the learner asks you to do it. " +
+			announceFirst},
 		func(ctx context.Context, req *mcp.CallToolRequest, in applyInput) (*mcp.CallToolResult, any, error) {
 			out, exit, err := b.Apply(withProgress(ctx, req), in.Node, in.Cmd, in.Task)
 			if err != nil {
@@ -257,13 +277,17 @@ func (t *tutor) addTools(s *mcp.Server) {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "demo_fix", Annotations: ann(false, true, false),
 		Description: "DEMONSTRATION. Run the solution steps of one task. Marks the task assisted and reveals all its hints. " +
-			"Requires learner_asked=true, which you may set only if the learner explicitly asked for it."},
+			"Requires learner_asked=true, which you may set only if the learner explicitly asked for it. " + announceFirst},
 		func(ctx context.Context, req *mcp.CallToolRequest, in demoInput) (*mcp.CallToolResult, any, error) {
 			if !in.LearnerAsked {
 				return nil, nil, errors.New(errDemoNotAsked)
 			}
+			start := t.now()
 			out, err := b.DemoFix(withProgress(ctx, req), in.Task)
-			return opResult(out, err)
+			if err != nil {
+				return opResult(out, err)
+			}
+			return opResult(demoDone(in.Task, t.now().Sub(start))+"\n"+out, nil)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "start_lab", Annotations: ann(false, false, false),
@@ -302,6 +326,15 @@ func (t *tutor) addTools(s *mcp.Server) {
 			out, err := b.Stop(withProgress(ctx, req))
 			return opResult(out, err)
 		})
+}
+
+// labInfo is Backend.LabInfo with core's frame on the course-written teacher notes (tool and resource alike).
+func (t *tutor) labInfo(id, part string) (string, error) {
+	out, err := t.b.LabInfo(id, part)
+	if err == nil && part == "teacher" {
+		out = teacherFrame + "\n\n" + out
+	}
+	return out, err
 }
 
 // checkNode proves node is part of the active lab's topology.

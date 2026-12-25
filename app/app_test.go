@@ -196,11 +196,15 @@ func TestMCPServesCourseTutor(t *testing.T) {
 	if title != "Mira Host Only Test Course tutor" {
 		t.Errorf("title %q", title)
 	}
-	_, text, ok := strings.Cut(ins, "\n\n## This course: Host Only Test Course\n\n")
-	if !ok || !strings.Contains(text, "say-so.\n\n# Scheduler notes") {
-		t.Errorf("instructions lack the course's teacher text: %q", ins)
+	if !strings.HasSuffix(ins, coursePointerEnd) || strings.Contains(ins, "# Scheduler notes") {
+		t.Errorf("instructions: %q", ins)
 	}
 	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	rules, ok := courseStatusDoc(t, send)["course_rules"].(string)
+	if !ok || !strings.HasPrefix(rules, "These are this course's session rules and notes") ||
+		!strings.Contains(rules, "# Scheduler notes") {
+		t.Errorf("course_rules %q", rules)
+	}
 	var resp struct {
 		Result struct {
 			Tools []struct{ Name, Description string }
@@ -220,6 +224,43 @@ func TestMCPServesCourseTutor(t *testing.T) {
 		if !strings.Contains(desc, "`"+p+"`") {
 			t.Errorf("show description lacks %q: %q", p, desc)
 		}
+	}
+}
+
+const coursePointerEnd = "## This course\n\nThis course has session rules: `course_status` returns them as " +
+	"`course_rules`. Call it before your first reply."
+
+// courseStatusDoc calls course_status over a raw session and decodes its JSON.
+func courseStatusDoc(t *testing.T, send func(string) []byte) map[string]any {
+	t.Helper()
+	line := send(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"course_status","arguments":{}}}`)
+	var resp struct {
+		Result struct {
+			Content []struct{ Text string }
+			IsError bool
+		}
+	}
+	if err := json.Unmarshal(line, &resp); err != nil || resp.Result.IsError || len(resp.Result.Content) == 0 {
+		t.Fatalf("course_status: %q (%v)", line, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(resp.Result.Content[0].Text), &doc); err != nil {
+		t.Fatalf("course_status is not JSON: %v", err)
+	}
+	return doc
+}
+
+func TestMCPCourseWithoutTeacherUnchanged(t *testing.T) {
+	installCopy(t, "alpha")
+	send := mcpSession(t, Options{}, "--context", "ctx1", "--course", "alpha")
+	_, ins, _ := strings.Cut(serverTitle(t, send(mcpInit)), "\n")
+	if strings.Contains(ins, "## This course") {
+		t.Errorf("instructions %q", ins)
+	}
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	doc := courseStatusDoc(t, send)
+	if _, ok := doc["course_rules"]; ok || doc["core_rules"] != ins {
+		t.Errorf("course_status %v", doc)
 	}
 }
 

@@ -325,6 +325,24 @@ func TestDemoFixMarksAssistedAndHints(t *testing.T) {
 	}
 }
 
+// The task is marked before its steps run, so a failed demonstration says so.
+func TestDemoFixFailureSaysAssisted(t *testing.T) {
+	h, _, _ := taggedHarness(t)
+	ctx := context.Background()
+	if err := h.e.Start(ctx, "t0-fixture", ""); err != nil {
+		t.Fatal(err)
+	}
+	h.ex.handler = func(string, string) (string, int, error) { return "", 1, nil }
+	_, err := h.e.DemoFix(ctx, "t2")
+	if err == nil || !strings.HasPrefix(err.Error(), "task t2 is marked as assisted; ") {
+		t.Fatalf("err %v", err)
+	}
+	st, _ := h.e.Store.Load()
+	if !st.Active["ctx"].Demo["t2"] {
+		t.Fatalf("state %+v", st.Active["ctx"])
+	}
+}
+
 func TestApplyRejectsUnknownNode(t *testing.T) {
 	h, _, _ := taggedHarness(t)
 	ctx := context.Background()
