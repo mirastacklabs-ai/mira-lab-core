@@ -4,7 +4,11 @@ package doctor
 
 import (
 	"errors"
+	"slices"
 	"testing"
+	"testing/fstest"
+
+	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
 
 func TestChecks(t *testing.T) {
@@ -87,6 +91,57 @@ func TestRunDarwinSkipsRest(t *testing.T) {
 	for _, r := range rep.Checks[1:] {
 		if r.Status != Skip || r.ID == "" || r.Name == "" {
 			t.Errorf("result %+v should be SKIP with id/name", r)
+		}
+	}
+}
+
+func TestChecksForVMNeeds(t *testing.T) {
+	needs := &labspec.VMNeeds{MemoryGiB: 8, SwapGiB: 2, Modules: []string{"sch_netem"}}
+	run := func(f *fake) map[string]Result {
+		out := map[string]Result{}
+		for _, r := range RunChecks(f, ChecksFor(needs)).Checks {
+			out[r.ID] = r
+		}
+		return out
+	}
+	f := healthy()
+	f.fsys["sys/module/sch_netem/x"] = &fstest.MapFile{}
+	f.fsys["proc/meminfo"] = &fstest.MapFile{Data: []byte("MemTotal: 16000000 kB\nSwapTotal:       2097148 kB\n")}
+	got := run(f)
+	for _, id := range []string{"kernel.module.sch_netem", "vm.memory", "vm.swap"} {
+		if got[id].Status != Pass {
+			t.Errorf("%s = %+v, want PASS", id, got[id])
+		}
+	}
+	f = healthy()
+	f.mem = 74 << 30 / 10 // under 8 GiB x 0.94
+	f.fsys["proc/meminfo"] = &fstest.MapFile{Data: []byte("SwapTotal: 0 kB\n")}
+	got = run(f)
+	if r := got["kernel.module.sch_netem"]; r.Status != Fail || r.Fix != "mira vm up" {
+		t.Errorf("module = %+v", r)
+	}
+	for _, id := range []string{"vm.memory", "vm.swap"} {
+		if r := got[id]; r.Status != Warn || r.Fix != "mira vm up" {
+			t.Errorf("%s = %+v, want WARN", id, r)
+		}
+	}
+	f.mem = 76 << 30 / 10
+	if r := run(f)["vm.memory"]; r.Status != Pass {
+		t.Errorf("an 8 GiB VM reporting 7.6 GiB = %+v", r)
+	}
+}
+
+func TestChecksForNilUnchanged(t *testing.T) {
+	ids := func(cs []Check) (out []string) {
+		for _, c := range cs {
+			out = append(out, c.ID)
+		}
+		return out
+	}
+	want := []string{"os", "kernel.version", "tool.docker", "tool.containerlab", "resources.memory", "resources.cpu"}
+	for _, cs := range [][]Check{Checks(), ChecksFor(nil), ChecksFor(&labspec.VMNeeds{Profile: "default"})} {
+		if got := ids(cs); !slices.Equal(got, want) {
+			t.Errorf("checks %v", got)
 		}
 	}
 }

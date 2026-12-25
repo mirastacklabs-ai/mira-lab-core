@@ -107,7 +107,7 @@ func newRoot(o Options, p probe.Probe, st streams, tty bool) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.SetOut(out)
-	root.AddCommand(newDoctor(o, p, out, tty), newVersion(o, out), newLab(o, st, tty), newCourse(o, st, tty), newMCP(o, st))
+	root.AddCommand(newDoctor(o, p, out, tty), newVersion(o, out), newLab(o, st, tty), newCourse(o, st, tty), newMCP(o, st), newVM(o, st))
 	root.AddCommand(newGenDocs(root))
 	return root
 }
@@ -119,7 +119,7 @@ func newDoctor(o Options, p probe.Probe, out io.Writer, tty bool) *cobra.Command
 		Short: "Check whether this machine can run the labs",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			rep := doctor.Run(p)
+			rep := doctor.RunChecks(p, doctor.ChecksFor(currentVMNeeds(o)))
 			addCourses(&rep, o)
 			var err error
 			if asJSON {
@@ -153,6 +153,20 @@ func newVersion(o Options, out io.Writer) *cobra.Command {
 			return err
 		},
 	}
+}
+
+// currentVMNeeds is what the current course needs of the lab VM; nil without a course that says so. A catalog that
+// cannot be read is reported by the courses row, not here.
+func currentVMNeeds(o Options) *labspec.VMNeeds {
+	cat, err := openCatalog(o, os.Getenv)
+	if err != nil {
+		return nil
+	}
+	c, err := cat.Current()
+	if err != nil {
+		return nil
+	}
+	return c.VM
 }
 
 // addCourses adds the `courses` row when courses are installed: are they usable, and made for this core version?

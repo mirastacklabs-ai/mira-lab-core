@@ -4,6 +4,7 @@ package doctor
 
 import (
 	"fmt"
+	"io/fs"
 	"strconv"
 	"strings"
 
@@ -20,6 +21,8 @@ const (
 	containerlabFix = "docker run --rm -it --privileged --network host --pid host " +
 		"-v /var/run/docker.sock:/var/run/docker.sock ghcr.io/srl-labs/clab containerlab ..."
 	gib = 1 << 30
+	// vmFix is how the lab VM gets what a course needs.
+	vmFix = "mira vm up"
 )
 
 func checkOS(p probe.Probe) Result {
@@ -115,4 +118,51 @@ func checkCPU(p probe.Probe) Result {
 		return Result{Status: Warn, Detail: detail + " (8 recommended)", Fix: "larger labs are CPU-hungry; 8 or more CPUs is recommended"}
 	}
 	return Result{Status: Pass, Detail: detail}
+}
+
+func checkModule(name string) func(probe.Probe) Result {
+	return func(p probe.Probe) Result {
+		if _, err := fs.Stat(p.FS(), "sys/module/"+name); err != nil {
+			return Result{Status: Fail, Detail: name + " is not loaded", Fix: vmFix}
+		}
+		return Result{Status: Pass, Detail: "loaded"}
+	}
+}
+
+// atLeast warns when have (bytes) is under want GiB, with the same slack as checkMemory.
+func atLeast(have uint64, want int) Result {
+	detail := fmt.Sprintf("%.1f GiB", float64(have)/gib)
+	if float64(have) < float64(want)*gib*0.94 {
+		return Result{Status: Warn, Detail: fmt.Sprintf("%s (the course needs %d GiB)", detail, want), Fix: vmFix}
+	}
+	return Result{Status: Pass, Detail: detail}
+}
+
+func checkVMMemory(want int) func(probe.Probe) Result {
+	return func(p probe.Probe) Result {
+		b, err := p.MemTotalBytes()
+		if err != nil {
+			return Result{Status: Warn, Detail: "cannot read memory size: " + err.Error()}
+		}
+		return atLeast(b, want)
+	}
+}
+
+func checkVMSwap(want int) func(probe.Probe) Result {
+	return func(p probe.Probe) Result {
+		data, err := fs.ReadFile(p.FS(), "proc/meminfo")
+		if err != nil {
+			return Result{Status: Warn, Detail: "cannot read swap size: " + err.Error()}
+		}
+		for line := range strings.Lines(string(data)) {
+			if f := strings.Fields(line); len(f) >= 2 && f[0] == "SwapTotal:" {
+				kb, err := strconv.ParseUint(f[1], 10, 64)
+				if err != nil {
+					break
+				}
+				return atLeast(kb*1024, want)
+			}
+		}
+		return Result{Status: Warn, Detail: "cannot read swap size from /proc/meminfo"}
+	}
 }

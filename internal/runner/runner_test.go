@@ -24,7 +24,7 @@ func TestResolveContext(t *testing.T) {
 		{"linux current", "", "linux", map[string]string{"MIRA_ARCH": "x86_64"}, ""},
 	}
 	for _, c := range cases {
-		if got := ResolveContext(c.flag, env(c.env), c.goos); got != c.want {
+		if got := ResolveContext(c.flag, env(c.env), c.goos, nil); got != c.want {
 			t.Errorf("%s: got %q want %q", c.name, got, c.want)
 		}
 	}
@@ -138,5 +138,32 @@ func TestArgsAndParse(t *testing.T) {
 	}
 	if len(parseContainers("")) != 0 {
 		t.Error("empty output should yield no containers")
+	}
+}
+
+func TestResolveContextCompat(t *testing.T) {
+	yes := func(string) bool { return true }
+	no := func(string) bool { return false }
+	x86 := map[string]string{"MIRA_ARCH": "x86_64"}
+	cases := []struct {
+		name, flag, goos string
+		env              map[string]string
+		exists           func(string) bool
+		want             string
+	}{
+		{"flag", "x", "darwin", nil, yes, "x"},
+		{"env", "", "darwin", map[string]string{"MIRA_DOCKER_CONTEXT": "y"}, yes, "y"},
+		{"v0.2.0 default", "", "darwin", nil, no, "colima-mira"},
+		{"core VM", "", "darwin", nil, yes, "colima-mira-lab"},
+		{"core VM amd64", "", "darwin", x86, yes, "colima-mira-lab-amd64"},
+		{"v0.2.0 amd64", "", "darwin", x86, no, "colima-mira-amd64"},
+		{"only the other arch exists", "", "darwin", x86, func(n string) bool { return n == "colima-mira-lab" }, "colima-mira-amd64"},
+		{"nil exists", "", "darwin", nil, nil, "colima-mira"},
+		{"linux", "", "linux", nil, yes, ""},
+	}
+	for _, c := range cases {
+		if got := ResolveContext(c.flag, env(c.env), c.goos, c.exists); got != c.want {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
 	}
 }

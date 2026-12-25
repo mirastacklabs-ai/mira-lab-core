@@ -46,22 +46,27 @@ var (
 	describe = regexp.MustCompile(`-\d+-g[0-9a-f]+(-dirty)?$`)
 )
 
-// ResolveContext picks the docker context: flag, MIRA_DOCKER_CONTEXT, then colima-mira[-amd64] on darwin.
-// An empty result means "use the current context".
-func ResolveContext(flag string, getenv func(string) string, goos string) string {
+// ResolveContext picks the docker context: flag, MIRA_DOCKER_CONTEXT, then on darwin core's own VM
+// (colima-mira-lab[-amd64]) if exists says that context is there, else colima-mira[-amd64] as in v0.2.0.
+// A nil exists means none is there. An empty result means "use the current context".
+func ResolveContext(flag string, getenv func(string) string, goos string, exists func(string) bool) string {
 	if flag != "" {
 		return flag
 	}
 	if v := getenv("MIRA_DOCKER_CONTEXT"); v != "" {
 		return v
 	}
-	if goos == "darwin" {
-		if getenv("MIRA_ARCH") == "x86_64" {
-			return "colima-mira-amd64"
-		}
-		return "colima-mira"
+	if goos != "darwin" {
+		return ""
 	}
-	return ""
+	suffix := ""
+	if getenv("MIRA_ARCH") == "x86_64" {
+		suffix = "-amd64"
+	}
+	if lab := "colima-mira-lab" + suffix; exists != nil && exists(lab) {
+		return lab
+	}
+	return "colima-mira" + suffix
 }
 
 // ReleaseTag returns version without "v" if it names a release, else "" (dev builds, commits after a tag, snapshots).

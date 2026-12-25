@@ -5,6 +5,7 @@ package doctor
 
 import (
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/probe"
+	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
 
 // Status is the outcome of a check.
@@ -60,11 +61,32 @@ func Checks() []Check {
 	}
 }
 
+// ChecksFor is Checks plus a row for each thing a course needs of the lab VM (nil = none).
+func ChecksFor(needs *labspec.VMNeeds) []Check {
+	checks := Checks()
+	if needs == nil {
+		return checks
+	}
+	for _, m := range needs.Modules {
+		checks = append(checks, Check{"kernel.module." + m, "Kernel module " + m, checkModule(m)})
+	}
+	if needs.MemoryGiB > 0 {
+		checks = append(checks, Check{"vm.memory", "Course memory", checkVMMemory(needs.MemoryGiB)})
+	}
+	if needs.SwapGiB > 0 {
+		checks = append(checks, Check{"vm.swap", "Course swap", checkVMSwap(needs.SwapGiB)})
+	}
+	return checks
+}
+
 // Run executes all checks. If the OS check fails, the rest are skipped.
-func Run(p probe.Probe) Report {
+func Run(p probe.Probe) Report { return RunChecks(p, Checks()) }
+
+// RunChecks is Run on the given checks.
+func RunChecks(p probe.Probe, checks []Check) Report {
 	var rep Report
 	gated := false
-	for _, c := range Checks() {
+	for _, c := range checks {
 		var r Result
 		if gated {
 			r = Result{Status: Skip, Detail: "skipped: unsupported operating system"}

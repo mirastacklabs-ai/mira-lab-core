@@ -3,11 +3,14 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/catalog"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
@@ -148,7 +151,14 @@ func qualify(courseID, name string) (string, error) {
 
 // dockerContextFor is the docker context commands use: the flag, else the environment's.
 func dockerContextFor(flag string, getenv func(string) string) string {
-	return runner.ResolveContext(flag, getenv, runtime.GOOS)
+	return runner.ResolveContext(flag, getenv, runtime.GOOS, dockerContextExists)
+}
+
+// dockerContextExists reports whether the docker CLI knows the context name.
+func dockerContextExists(name string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "docker", "context", "inspect", name).Run() == nil
 }
 
 // coreVersion is the version of mira-lab-core in this binary, without "v", or "dev" when it is not a release: core's
