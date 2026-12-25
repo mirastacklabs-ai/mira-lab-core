@@ -21,6 +21,7 @@ import (
 )
 
 // Course is what a course repo compiles into its mira binary.
+// C1 adds runtime-loaded courses; adding fields is non-breaking.
 type Course struct {
 	Labs       fs.FS // lab directories at the FS root (m0-…/lab.yaml); nil = no labs
 	Dashboards fs.FS // Grafana dashboard JSON files at the FS root; nil = none

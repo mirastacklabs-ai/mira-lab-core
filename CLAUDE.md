@@ -31,8 +31,8 @@ With no work in progress: everything committed and pushed, no stray branches or 
 
 - Public API: only `app` and `labspec` are public; course repos import nothing else. Everything new goes under
   `internal/`.
-- Never regenerate goldens or run `go test -update` in a copy. `tools/golden-check.sh` proves byte-identity with
-  clab-mira-rdma@5a4552a.
+- Copied goldens change only with a stated reason in the commit. `tools/golden-check.sh` is the C0 proof of
+  byte-identity with clab-mira-rdma@5a4552a; it stops applying to a package once C1/C2 changes it on purpose.
 - Put an SPDX header on every source file. Contributions under DCO: `git commit -s`.
 - Secrets only in gitignored `.env.local`. Stage files by name (no `git add .` / `-A`). Branch off `main`;
   confirm before pushing.

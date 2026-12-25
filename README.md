@@ -42,8 +42,13 @@ func main() {
 }
 ```
 
-A nil `Labs` is a course without labs. The version also selects the image tags (`mira-host`, `mira-switch`,
-`mira-ibsim`), so pass it through.
+A nil `Labs` is a course without labs. The version still maps onto the RDMA course's
+`ghcr.io/mirastacklabs-ai/mira-{host,switch,ibsim}` release line, so until C1 a new course sets `MIRA_HOST_IMAGE`,
+`MIRA_SWITCH_IMAGE` and `MIRA_IBSIM_IMAGE`.
+
+Until C1, a core-based course binary shares `~/.mira` (`state.json`, `progress.json`) with clab-mira-rdma's production
+`mira`, so run it with its own `MIRA_HOME`. C1 (F3) gives core its own home and per-course state and never touches
+the files of clab-mira-rdma.
 
 Two helper binaries live in `cmd/`: `mira-host-exporter` and `mira-mcp-it`. A course builds them from the pinned core
 version with `tool` directives in its `go.mod`. `cmd/mira` is the engine with no course; it is not released.
@@ -53,7 +58,7 @@ version with `tool` directives in its `go.mod`. `cmd/mira` is the engine with no
 Everything runs in containers: install nothing on the host. `make help` lists the targets.
 
 ```sh
-make lint lint-actions spdx-check go-test go-lint go-vet-darwin go-build
+make lint spdx-check go-test go-lint go-vet-darwin go-build
 tools/golden-check.sh ../clab-mira-rdma 5a4552a
 ```
 
@@ -71,7 +76,13 @@ C0 copied these unchanged. Each becomes pluggable in the milestone shown ([conce
 | Runner image names; doctor rxe/siw checks; "RDMA" command strings; lab-id aliases; progress keys | C1 / F2–F3 |
 | Panel branding | C3 / F7 |
 | `vm/colima` lab VM setup (not copied yet) | C2 / F4 |
+| Image repo and tag = course version (the release line of clab-mira-rdma) | C1 / F2–F3 |
+| Learner home `~/.mira` shared with clab-mira-rdma | C1 / F3 |
+| `mira gen-docs` output links `env.md`, which core doesn't have yet | C1 |
+| No third-party notices recipe for course binaries | K0 |
 
 ## License
 
-Apache-2.0, see [LICENSE](LICENSE).
+Apache-2.0, see [LICENSE](LICENSE). The fonts in `internal/panel/static/fonts/` ship under OFL-1.1 (texts alongside).
+Course binaries must ship third-party notices: port the `third-party-notices` recipe of clab-mira-rdma before the
+first course release.
