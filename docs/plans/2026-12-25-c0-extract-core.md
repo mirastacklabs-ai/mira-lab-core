@@ -10,6 +10,20 @@
 
 **Spec:** [../../concept.md](../../concept.md) (§2 Origin, §7 milestone C0, §8 risk "Extraction breaks published RDMA v1.1.1"). The source repo is `/Users/aarvee/repos/github/public/clab-mira-rdma` (read its `CLAUDE.md`). Below, `RDMA` = that path and `CORE` = `/Users/aarvee/repos/github/public/mira-lab-core`.
 
+## Scope change (2026-12-25, user decision)
+
+clab-mira-rdma is in production and **stays untouched**: it keeps its own engine and does not consume
+mira-lab-core. Core is a standalone copy of clab-mira-rdma@`5a4552a`, and new courses (compute first) build
+on it. As a result:
+
+- **Dropped:** Tasks 8, 9, 10, 11, 12, 14 and 15 (all rdma changes, the rdma lab gates and the rdma PR).
+  Decision 3's rdma wiring, Decision 4's rdma release notes and D86 no longer apply.
+- **New Task 8R (core only):** `validation/rdma-compat/cli-diff.sh` builds a throwaway local binary from core
+  `app` plus a read-only mount of rdma's `labs/` and `gui/` at BASE, and diffs it against the BASE binary
+  (the command list of the old Task 10). Nothing is committed to rdma, and the binary is not released.
+- **Task 13** stays: core PR, the user merges, then tag `v0.1.0`. **Task 16** cleans core only.
+- Real-lab proof moves to compute K0, the first course to run on core.
+
 ## Global Constraints
 
 - **Containers only. Install nothing on the host.** Every build, test and lint runs through `make DOCKER="docker --context colima" <target>`. Host tools you may use: git, gh, make, shasum, cmp, diff, colima, docker CLI, and the `mira` binaries the plan builds.

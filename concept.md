@@ -4,9 +4,10 @@
 
 The shared platform behind every Mira course: the `mira` CLI, lab engine,
 lab panel, course tracker, MCP tutor, telemetry and lab VM profiles.
-It is extracted from clab-mira-rdma v1.1.1. Course repos hold content only.
+It is copied from clab-mira-rdma v1.1.1 (`5a4552a`). clab-mira-rdma is in production and stays
+untouched: it keeps its own engine and does not consume core. Course repos built on core hold content only.
 
-## 2. Origin (what moves from clab-mira-rdma)
+## 2. Origin (what is copied from clab-mira-rdma)
 
 | From clab-mira-rdma | To mira-lab-core |
 |---|---|
@@ -83,8 +84,8 @@ Rules:
 
 | Milestone | Scope | Exit criteria |
 |---|---|---|
-| C0 | Extract core; clab-mira-rdma consumes it; Go module rename | RDMA `make smoke-all` green, no visible behaviour change |
-| C1 | F1 + F2 + F3 | RDMA + a test course installed side by side, separate maps and progress |
+| C0 | Copy core from clab-mira-rdma; Go module rename; rdma untouched | Core tests + byte-identical goldens; rdma-compat CLI diff identical |
+| C1 | F1 + F2 + F3 | Two test courses installed side by side, separate maps and progress |
 | C2 | F4 + F5 | Tutor and dashboards work for a host-only course |
 | C3 | F7 | Panel switches courses |
 | C4 | F6 | Seeded faults survive reset/resume |
@@ -94,7 +95,7 @@ Rules:
 
 | Risk | Mitigation |
 |---|---|
-| Extraction breaks published RDMA v1.1.1 | C0 is a pure move; golden tests (topodash, telemetry) must stay byte-identical |
-| Progress schema change loses learner data | Bump `course.Version`; migrate v1 → v2 with lab ids mapped to `rdma/` |
+| Copy drifts from RDMA v1.1.1 behaviour | C0 is a pure copy; golden tests (topodash, telemetry) byte-identical; rdma-compat CLI diff |
+| Progress schema change loses learner data | Bump `course.Version`; migrate v1 → v2 with lab ids mapped to the course id |
 | Course/core version drift | `core:` constraint in course.yaml checked by `mira course add` and `mira doctor` |
 | Tutor allowlist widened unsafely | Allowlist entries validated: no shell metacharacters (same rules as `guard.go`), no write commands |
