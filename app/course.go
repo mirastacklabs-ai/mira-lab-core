@@ -55,11 +55,20 @@ func (b engineBackend) ActiveLab() (string, error) {
 func (b engineBackend) Confirm(p string) bool { return b.Engine.Confirm != nil && b.Engine.Confirm(p) }
 
 // newCourse builds the `mira course` command tree on the real engine.
-func newCourse(o Options, out io.Writer, tty bool) *cobra.Command {
+func newCourse(o Options, st streams, tty bool) *cobra.Command {
+	out := st.out
 	var dockerContext string
 	var noColor bool
 	return newCourseWith(out, func() (courseBackend, error) {
-		e, err := newEngine(o, out, dockerContext, tty && !noColor)
+		cat, err := openCatalog(o, os.Getenv)
+		if err != nil {
+			return nil, err
+		}
+		c, err := currentCourse(cat)
+		if err != nil {
+			return nil, err
+		}
+		e, err := newEngine(o, c, st, dockerContext, tty && !noColor)
 		if err != nil {
 			return nil, err
 		}

@@ -20,7 +20,8 @@ type nopWriteCloser struct{ io.Writer }
 func (nopWriteCloser) Close() error { return nil }
 
 // newMCP builds `mira mcp`: the MCP tutor server on stdin/stdout. Only protocol frames go to out; logs go to stderr.
-func newMCP(o Options, out io.Writer) *cobra.Command {
+func newMCP(o Options, st streams) *cobra.Command {
+	out := st.out
 	var dockerContext string
 	cmd := &cobra.Command{
 		Use:   "mcp",
@@ -30,20 +31,32 @@ func newMCP(o Options, out io.Writer) *cobra.Command {
 			"  claude mcp add mira -- mira mcp",
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			all, err := o.loadLabs()
+			// One course per server process: the active lab's, else the current one.
+			cat, err := openCatalog(o, os.Getenv)
 			if err != nil {
 				return err
 			}
-			// Probe once so a bad MIRA_LAB_HOME fails at startup, not on the first tool call.
-			probe, err := newEngine(o, io.Discard, dockerContext, false)
+			bound, err := activeOrCurrent(cat, dockerContextFor(dockerContext, os.Getenv))
+			if err == nil {
+				err = usable(bound)
+			}
+			if err != nil {
+				return err
+			}
+			// stdin carries the protocol, so a confirmation prompt reads nothing and is declined.
+			engine := func(w io.Writer) (*lab.Engine, error) {
+				return newEngine(o, bound, newStreams(nil, w, st.err), dockerContext, false)
+			}
+			// Build one now so a bad setup fails at startup, not on the first tool call.
+			probe, err := engine(io.Discard)
 			if err != nil {
 				return err
 			}
 			b := &mcp.EngineBackend{
-				Labs:     all,
+				Labs:     probe.Labs,
 				Progress: probe.Progress,
 				NewEngine: func(w io.Writer) (*lab.Engine, error) {
-					e, err := newEngine(o, w, dockerContext, false)
+					e, err := engine(w)
 					if err != nil {
 						return nil, err
 					}

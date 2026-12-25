@@ -3,10 +3,10 @@
 package app
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,13 +16,15 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/catalog"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/panel"
 	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
 
 // newLab builds the `mira lab` command tree.
-func newLab(o Options, out io.Writer, tty bool) *cobra.Command {
+func newLab(o Options, st streams, tty bool) *cobra.Command {
+	out := st.out
 	var dockerContext string
 	var noColor bool
 	root := &cobra.Command{Use: "lab", Short: "Start, check and stop the RDMA labs"}
@@ -30,36 +32,100 @@ func newLab(o Options, out io.Writer, tty bool) *cobra.Command {
 	root.PersistentFlags().BoolVar(&noColor, "no-color", false, "disable colored output")
 
 	// engine is built per command run so flags and the environment are read late.
-	engine := func() (*lab.Engine, error) { return newEngine(o, out, dockerContext, tty && !noColor) }
-	// run wraps a command body: engine setup plus a context cancelled by SIGINT/SIGTERM.
+	engine := func(c *catalog.Course) (*lab.Engine, error) {
+		return newEngine(o, c, st, dockerContext, tty && !noColor)
+	}
+	// activeEngine is the engine of the active lab's course, else of the current one. With force a course that cannot
+	// be used does not stop the command.
+	activeEngine := func(force bool) (*lab.Engine, error) {
+		cat, err := openCatalog(o, os.Getenv)
+		if err != nil {
+			return nil, err
+		}
+		c, err := activeOrCurrent(cat, dockerContextFor(dockerContext, os.Getenv))
+		if err == nil {
+			err = usable(c)
+		}
+		if err != nil && !force {
+			return nil, err
+		}
+		return engine(c)
+	}
+	// signals runs f with a context cancelled by SIGINT/SIGTERM.
+	signals := func(f func(ctx context.Context) error) error {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		go func() { <-ctx.Done(); stop() }() // after the first signal a second Ctrl-C kills the process
+		return f(ctx)
+	}
+	// run wraps the body of a command on the active lab.
 	run := func(f func(ctx context.Context, e *lab.Engine) error) func(*cobra.Command, []string) error {
 		return func(*cobra.Command, []string) error {
-			e, err := engine()
+			e, err := activeEngine(false)
 			if err != nil {
 				return err
 			}
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			go func() { <-ctx.Done(); stop() }() // after the first signal a second Ctrl-C kills the process
-			return f(ctx, e)
+			return signals(func(ctx context.Context) error { return f(ctx, e) })
 		}
 	}
 
 	var asJSON, apply, yes, force bool
 	var task, checkID string
 
-	list := &cobra.Command{Use: "list", Short: "List the available labs", Args: cobra.NoArgs,
-		RunE: run(func(_ context.Context, e *lab.Engine) error { return lab.WriteList(out, e.Labs, asJSON) })}
+	var courseID string
+	var everyCourse bool
+	list := &cobra.Command{Use: "list", Short: "List the labs of the current course", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			cat, err := openCatalog(o, os.Getenv)
+			if err != nil {
+				return err
+			}
+			var c *catalog.Course
+			switch {
+			case courseID != "":
+				c, err = namedCourse(cat, courseID)
+			case !everyCourse:
+				c, err = currentCourse(cat)
+			}
+			if err != nil {
+				return err
+			}
+			if c != nil {
+				return lab.WriteList(out, c.Labs, asJSON)
+			}
+			// --all, or no course selected: every course, with qualified ids.
+			return lab.WriteList(out, allLabs(cat, st.err), asJSON)
+		}}
 	list.Flags().BoolVar(&asJSON, "json", false, "emit JSON")
+	list.Flags().StringVar(&courseID, "course", "", "list the labs of this course")
+	list.Flags().BoolVar(&everyCourse, "all", false, "list the labs of every course")
+	list.MarkFlagsMutuallyExclusive("course", "all")
 
 	var name string
 	var noTelemetry bool
 	start := &cobra.Command{Use: "start <lab>", Short: "Deploy a lab and wait until it is ready", Args: cobra.ExactArgs(1),
-		RunE: func(c *cobra.Command, args []string) error {
-			return run(func(ctx context.Context, e *lab.Engine) error {
-				e.Telemetry.Enabled = !noTelemetry // only start enables it; verify never does (D66)
-				return e.Start(ctx, args[0], name)
-			})(c, args)
+		RunE: func(_ *cobra.Command, args []string) error {
+			cat, err := openCatalog(o, os.Getenv)
+			if err != nil {
+				return err
+			}
+			c, l, err := resolveLab(cat, args[0])
+			if err != nil {
+				return err
+			}
+			e, err := engine(c)
+			if err != nil {
+				return err
+			}
+			e.Telemetry.Enabled = !noTelemetry // only start enables it; verify never does (D66)
+			if err := signals(func(ctx context.Context) error { return e.Start(ctx, l.ID, name) }); err != nil {
+				return err
+			}
+			// After Start: SetCurrent takes the home lock itself.
+			if err := cat.SetCurrent(c.ID); err != nil {
+				_, _ = fmt.Fprintf(st.err, "warning: could not make %s the current course: %v\n", c.ID, err)
+			}
+			return nil
 		}}
 	start.Flags().BoolVar(&noTelemetry, "no-telemetry", false, "do not add the VictoriaMetrics and Grafana nodes")
 	start.Flags().StringVar(&name, "name", "", "containerlab name (default mira-<lab-id>)")
@@ -126,26 +192,61 @@ func newLab(o Options, out io.Writer, tty bool) *cobra.Command {
 	solution.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
 
 	stop := &cobra.Command{Use: "stop", Short: "Destroy the active lab", Args: cobra.NoArgs,
-		RunE: run(func(ctx context.Context, e *lab.Engine) error { return e.Stop(ctx, force) })}
+		RunE: func(*cobra.Command, []string) error {
+			e, err := activeEngine(force)
+			if err != nil {
+				return err
+			}
+			return signals(func(ctx context.Context) error { return e.Stop(ctx, force) })
+		}}
 	stop.Flags().BoolVar(&force, "force", false, "clear the state and files even if destroying the lab fails")
 
 	var all, verbose bool
+	var verifyCourse string
+	// verifyTargets is the course and labs verify runs on: one lab by name, or every lab of a course.
+	verifyTargets := func(args []string) (*catalog.Course, []*labspec.Lab, error) {
+		cat, err := openCatalog(o, os.Getenv)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !all {
+			name := args[0]
+			if verifyCourse != "" && !strings.Contains(name, "/") {
+				name = verifyCourse + "/" + name
+			}
+			c, l, err := resolveLab(cat, name)
+			if err != nil {
+				return nil, nil, err
+			}
+			return c, []*labspec.Lab{l}, nil
+		}
+		var c *catalog.Course
+		if verifyCourse != "" {
+			c, err = namedCourse(cat, verifyCourse)
+		} else if c, err = currentCourse(cat); err == nil && c == nil && len(cat.Courses) > 0 {
+			err = errors.New("no course selected; name one with --course")
+		}
+		if err != nil || c == nil {
+			return nil, nil, err
+		}
+		return c, c.Labs, nil
+	}
 	verify := &cobra.Command{Use: "verify [lab]", Short: "Gate: deploy, check, solve, check, destroy", Hidden: true,
 		Args: cobra.MaximumNArgs(1),
-		RunE: func(c *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			if all == (len(args) == 1) {
 				return fmt.Errorf("give either a lab or --all")
 			}
-			return run(func(ctx context.Context, e *lab.Engine) error {
-				e.Verbose = verbose
-				sel := e.Labs
-				if !all {
-					l, err := labspec.Find(e.Labs, args[0])
-					if err != nil {
-						return err
-					}
-					sel = []*labspec.Lab{l}
-				}
+			c, sel, err := verifyTargets(args)
+			if err != nil {
+				return err
+			}
+			e, err := engine(c)
+			if err != nil {
+				return err
+			}
+			e.Verbose = verbose
+			return signals(func(ctx context.Context) error {
 				failed := false
 				for _, l := range sel {
 					if err := e.Verify(ctx, l); err != nil {
@@ -162,10 +263,11 @@ func newLab(o Options, out io.Writer, tty bool) *cobra.Command {
 					return exitError{1}
 				}
 				return nil
-			})(c, args)
+			})
 		}}
 	verify.Flags().BoolVar(&verbose, "verbose", false, "print the duration of every phase and step")
-	verify.Flags().BoolVar(&all, "all", false, "verify every lab")
+	verify.Flags().BoolVar(&all, "all", false, "verify every lab of the course")
+	verify.Flags().StringVar(&verifyCourse, "course", "", "course of the lab (default: resolved from its name; with --all the current one)")
 
 	root.AddCommand(list, start, status, panelCmd, check, hint, reset, solution, stop, verify)
 	return root
@@ -177,8 +279,19 @@ func randSuffix() string {
 	return hex.EncodeToString(b)
 }
 
-func confirm(prompt string) bool {
-	fmt.Fprint(os.Stderr, prompt)
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "y")
+// allLabs lists the labs of every usable course under their qualified ids; broken courses are reported.
+func allLabs(cat *catalog.Catalog, warn io.Writer) []*labspec.Lab {
+	var out []*labspec.Lab
+	for _, c := range cat.Courses {
+		if err := usable(c); err != nil {
+			_, _ = fmt.Fprintf(warn, "warning: %v\n", err)
+			continue
+		}
+		for _, l := range c.Labs {
+			q := *l
+			q.ID = l.QualifiedID()
+			out = append(out, &q)
+		}
+	}
+	return out
 }

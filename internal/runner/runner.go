@@ -4,6 +4,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"regexp"
 	"strings"
@@ -63,13 +64,18 @@ func ResolveContext(flag string, getenv func(string) string, goos string) string
 	return ""
 }
 
+// ReleaseTag returns version without "v" if it names a release, else "" (dev builds, commits after a tag).
+func ReleaseTag(version string) string {
+	if m := semver.FindStringSubmatch(version); m != nil && !describe.MatchString(version) {
+		return m[1]
+	}
+	return ""
+}
+
 // Images resolves a course's image table (env name -> image ref): an environment variable of the same name
 // overrides its entry, and "{version}" in a ref is the release tag of version, else "edge".
 func Images(tmpl map[string]string, version string, getenv func(string) string) map[string]string {
-	tag := "edge"
-	if m := semver.FindStringSubmatch(version); m != nil && !describe.MatchString(version) {
-		tag = m[1]
-	}
+	tag := cmp.Or(ReleaseTag(version), "edge")
 	out := make(map[string]string, len(tmpl))
 	for k, ref := range tmpl {
 		if v := getenv(k); v != "" {

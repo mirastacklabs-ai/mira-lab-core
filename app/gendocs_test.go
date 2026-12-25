@@ -11,7 +11,7 @@ import (
 )
 
 func TestGenDocsWritesReference(t *testing.T) {
-	root := newRoot(testOptions(), stubProbe{goos: "linux"}, &bytes.Buffer{}, false)
+	root := newRoot(testOptions(), stubProbe{goos: "linux"}, testStreams(&bytes.Buffer{}), false)
 	dir := t.TempDir()
 	root.SetArgs([]string{"gen-docs", dir})
 	if err := root.Execute(); err != nil {

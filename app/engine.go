@@ -3,44 +3,54 @@
 package app
 
 import (
-	"fmt"
-	"io"
 	"os"
-	"path/filepath"
-	"runtime"
 	"time"
 
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/catalog"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/course"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/runner"
+	"github.com/mirastacklabs-ai/mira-lab-core/labspec"
 )
 
-// newEngine builds the lab engine shared by `mira lab`, `mira course` and `mira mcp`. Flags and the environment are
-// read when it is called, so build it per command run.
-func newEngine(o Options, out io.Writer, dockerContext string, color bool) (*lab.Engine, error) {
-	all, err := o.loadLabs()
-	if err != nil {
-		return nil, fmt.Errorf("embedded labs are invalid: %w", err)
-	}
-	version := o.Build.withDefaults().Version
-	home, err := lab.ResolveHome(os.Getenv, runtime.GOOS)
+// newEngine builds the lab engine of course c (nil = no course), shared by `mira lab`, `mira course` and `mira mcp`.
+// Flags and the environment are read when it is called, so build it per command run.
+func newEngine(o Options, c *catalog.Course, st streams, dockerContext string, color bool) (*lab.Engine, error) {
+	layout, err := homeLayout(os.Getenv)
 	if err != nil {
 		return nil, err
 	}
-	if err := lab.GuardHome(home); err != nil {
-		return nil, err
+	var id string
+	var labs []*labspec.Lab
+	var progress *course.File
+	var images map[string]string // an installed course pins its refs in its topology files
+	telemetry := lab.TelemetryConfig{Getenv: os.Getenv}
+	var fresh func() ([]*labspec.Lab, error)
+	if c != nil {
+		id, labs, telemetry.Dashboards = c.ID, c.Labs, c.Dashboards
+		progress = &course.File{Path: layout.Progress(c.ID)}
+		if c.Embedded {
+			images = o.Course.Images
+		}
+		fresh = func() ([]*labspec.Lab, error) {
+			cat, err := openCatalog(o, os.Getenv)
+			if err != nil {
+				return nil, err
+			}
+			now, err := namedCourse(cat, id)
+			if err != nil {
+				return nil, err
+			}
+			return now.Labs, nil
+		}
 	}
-	ctx := runner.ResolveContext(dockerContext, os.Getenv, runtime.GOOS)
-	d := &runner.Docker{Context: ctx, ClabImage: runner.ClabImage(os.Getenv), Images: runner.Images(nil, version, os.Getenv),
-		PortSpeed: runner.PortSpeed(ctx, os.Getenv),
+	ctx := dockerContextFor(dockerContext, os.Getenv)
+	d := &runner.Docker{Context: ctx, ClabImage: runner.ClabImage(os.Getenv),
+		Images: runner.Images(images, o.Build.withDefaults().Version, os.Getenv), PortSpeed: runner.PortSpeed(ctx, os.Getenv),
 		TimeScale: runner.TimeScale(ctx, os.Getenv), StallMs: runner.StallMs(ctx, os.Getenv)}
-	// A top-level progress.json marks rdma's home (GuardHome), so core's progress lives below courses/. "_embedded"
-	// is not a valid course id.
-	progress := &course.File{Path: filepath.Join(home, "courses", "_embedded", "progress.json")}
 	return &lab.Engine{
-		Labs: all, Exec: d, Clab: d, Store: lab.Store{Path: filepath.Join(home, "state.json")}, Progress: progress, Home: home, Context: ctx,
-		Telemetry: lab.TelemetryConfig{Getenv: os.Getenv, Dashboards: o.Course.Dashboards},
-		Out:       out, Color: color,
-		Now: time.Now, Sleep: time.Sleep, Rand: randSuffix, Confirm: confirm,
+		Labs: labs, Course: id, Fresh: fresh, Exec: d, Clab: d, Store: lab.Store{Path: layout.State()}, Progress: progress,
+		Home: layout.Root, Context: ctx, Telemetry: telemetry, Out: st.out, Err: st.err, Color: color,
+		Now: time.Now, Sleep: time.Sleep, Rand: randSuffix, Confirm: st.confirm,
 	}, nil
 }

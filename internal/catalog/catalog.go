@@ -62,7 +62,7 @@ func Open(l Layout, emb *Embedded) (*Catalog, error) {
 	}
 	for _, e := range entries {
 		id := e.Name()
-		// Only course ids: this leaves out staging directories and _embedded, the embedded course's progress.
+		// Only course ids: this leaves out staging directories. The embedded course's directory holds its progress only.
 		if !e.IsDir() || labspec.ValidCourseID(id) != nil || (emb != nil && id == emb.ID) {
 			continue
 		}
