@@ -5,6 +5,7 @@ package doctor
 import (
 	"fmt"
 	"io/fs"
+	"path"
 	"strconv"
 	"strings"
 
@@ -122,11 +123,33 @@ func checkCPU(p probe.Probe) Result {
 
 func checkModule(name string) func(probe.Probe) Result {
 	return func(p probe.Probe) Result {
-		if _, err := fs.Stat(p.FS(), "sys/module/"+name); err != nil {
-			return Result{Status: Fail, Detail: name + " is not loaded", Fix: vmFix}
+		if _, err := fs.Stat(p.FS(), "sys/module/"+name); err == nil {
+			return Result{Status: Pass, Detail: "loaded"}
 		}
-		return Result{Status: Pass, Detail: "loaded"}
+		if builtin(p, name) {
+			return Result{Status: Pass, Detail: "built into the kernel"}
+		}
+		return Result{Status: Fail, Detail: name + " is not loaded", Fix: vmFix}
 	}
+}
+
+// builtin reports whether the running kernel has the module built in: not all of those appear in /sys/module.
+func builtin(p probe.Probe, name string) bool {
+	rel, err := p.KernelRelease()
+	if err != nil {
+		return false
+	}
+	data, err := fs.ReadFile(p.FS(), "lib/modules/"+rel+"/modules.builtin")
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(string(data)) {
+		file := path.Base(strings.TrimSpace(line))
+		if strings.ReplaceAll(strings.TrimSuffix(file, ".ko"), "-", "_") == name {
+			return true
+		}
+	}
+	return false
 }
 
 // atLeast warns when have (bytes) is under want GiB, with the same slack as checkMemory.

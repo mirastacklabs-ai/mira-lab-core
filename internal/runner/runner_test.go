@@ -74,6 +74,8 @@ func TestClabRunPassesDeclaredImagesOnly(t *testing.T) {
 func TestPortSpeed(t *testing.T) {
 	cases := []struct{ name, ctx, override, want string }{
 		{"amd64 VM", "colima-mira-amd64", "", "200"},
+		{"core amd64 VM", "colima-mira-lab-amd64", "", "200"},
+		{"core arm64 VM", "colima-mira-lab", "", "1000"},
 		{"arm64 VM", "colima-mira", "", "1000"},
 		{"current context", "", "", "1000"},
 		{"other context", "colima", "", "1000"},
@@ -90,6 +92,7 @@ func TestPortSpeed(t *testing.T) {
 func TestTimeScale(t *testing.T) {
 	cases := []struct{ name, ctx, override, want string }{
 		{"amd64 VM", "colima-mira-amd64", "", timeScaleAmd64},
+		{"core amd64 VM", "colima-mira-lab-amd64", "", timeScaleAmd64},
 		{"arm64 VM", "colima-mira", "", timeScaleArm64},
 		{"current context", "", "", timeScaleArm64},
 		{"override", "colima-mira-amd64", "40", "40"},
@@ -104,6 +107,7 @@ func TestTimeScale(t *testing.T) {
 func TestStallMs(t *testing.T) {
 	cases := []struct{ name, ctx, override, want string }{
 		{"amd64 VM", "colima-mira-amd64", "", "185"},
+		{"core amd64 VM", "colima-mira-lab-amd64", "", "185"},
 		{"arm64 VM", "colima-mira", "", "0"},
 		{"current context", "", "", "0"},
 		{"override", "colima-mira-amd64", "100", "100"},

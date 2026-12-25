@@ -107,6 +107,7 @@ func newRoot(o Options, p probe.Probe, st streams, tty bool) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.SetOut(out)
+	resetContextLookups(st.err)
 	root.AddCommand(newDoctor(o, p, out, tty), newVersion(o, out), newLab(o, st, tty), newCourse(o, st, tty), newMCP(o, st), newVM(o, st))
 	root.AddCommand(newGenDocs(root))
 	return root

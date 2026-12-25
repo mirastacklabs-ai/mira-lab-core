@@ -145,3 +145,20 @@ func TestChecksForNilUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckModuleBuiltin(t *testing.T) {
+	needs := &labspec.VMNeeds{Modules: []string{"br_netfilter", "sch_netem", "veth"}}
+	f := healthy()
+	f.fsys["lib/modules/"+f.release+"/modules.builtin"] = &fstest.MapFile{
+		Data: []byte("kernel/net/bridge/br_netfilter.ko\nkernel/net/sched/sch-netem.ko\n")}
+	got := map[string]Status{}
+	for _, r := range RunChecks(f, ChecksFor(needs)).Checks {
+		got[r.ID] = r.Status
+	}
+	want := map[string]Status{"kernel.module.br_netfilter": Pass, "kernel.module.sch_netem": Pass, "kernel.module.veth": Fail}
+	for id, st := range want {
+		if got[id] != st {
+			t.Errorf("%s = %s, want %s", id, got[id], st)
+		}
+	}
+}

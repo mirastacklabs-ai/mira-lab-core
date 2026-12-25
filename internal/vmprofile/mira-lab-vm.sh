@@ -44,12 +44,14 @@ vmroot() { run colima ssh -p "$P" -- sudo sh -euc "$1"; } # change the VM
 
 # colima start and stop switch the docker context: put the user's back.
 PREV_CTX=""
+# Without DOCKER_CONTEXT and DOCKER_HOST, which would hide the context that is set.
+dctx() { env -u DOCKER_CONTEXT -u DOCKER_HOST docker context "$@"; }
 restore_ctx() {
-  if [ -n "$PREV_CTX" ]; then docker context use "$PREV_CTX" >/dev/null 2>&1 || true; fi
+  if [ -n "$PREV_CTX" ]; then dctx use "$PREV_CTX" >/dev/null 2>&1 || true; fi
 }
 save_ctx() {
   [ "$DRY" = 1 ] && return 0
-  PREV_CTX="$(docker context show 2>/dev/null || true)"
+  PREV_CTX="$(dctx show 2>/dev/null || true)"
   trap restore_ctx EXIT
 }
 
@@ -68,15 +70,18 @@ start_vm() {
     run colima start -p "$P" --cpu "$CPU" --memory "$MEM" --disk "$DISK" --vm-type "$VMTYPE" --arch "$ARCH" --runtime docker
     return
   fi
-  # Columns: PROFILE STATUS ARCH CPUS MEMORY DISK ... Sizes are only ever raised.
+  # Columns: PROFILE STATUS ARCH CPUS MEMORY DISK ... Sizes are only ever raised, and only on a stopped VM: a
+  # running one may hold a lab.
   local cur_cpu cur_mem
   read -r cur_cpu cur_mem < <(colima list 2>/dev/null | awk -v p="$P" '$1==p{print $4, $5+0}')
   if [ "${cur_cpu:-0}" -lt "$CPU" ] || [ "${cur_mem:-0}" -lt "$MEM" ]; then
     local cpu=$CPU mem=$MEM
     [ "${cur_cpu:-0}" -gt "$cpu" ] && cpu=$cur_cpu
     [ "${cur_mem:-0}" -gt "$mem" ] && mem=$cur_mem
+    if running; then
+      die "$P has ${cur_cpu} CPU / ${cur_mem} GiB and needs ${cpu} CPU / ${mem} GiB: stop your lab and run mira vm down first, then mira vm up"
+    fi
     echo "Resizing $P: ${cur_cpu} CPU / ${cur_mem} GiB -> ${cpu} CPU / ${mem} GiB (same disk)"
-    if running; then run colima stop -p "$P"; fi
     run colima start -p "$P" --cpu "$cpu" --memory "$mem"
   elif ! running; then
     run colima start -p "$P"

@@ -64,7 +64,7 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return signals(func(ctx context.Context) error { return f(ctx, e) })
+			return signals(func(ctx context.Context) error { return hintElsewhere(f(ctx, e), e.Context) })
 		}
 	}
 
@@ -206,7 +206,7 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return signals(func(ctx context.Context) error { return e.Stop(ctx, force) })
+			return signals(func(ctx context.Context) error { return hintElsewhere(e.Stop(ctx, force), e.Context) })
 		}}
 	stop.Flags().BoolVar(&force, "force", false, "clear the state and files even if destroying the lab fails")
 

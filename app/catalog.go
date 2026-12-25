@@ -6,10 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
+	"os"
 	"os/exec"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/catalog"
@@ -149,16 +154,109 @@ func qualify(courseID, name string) (string, error) {
 	return name, nil
 }
 
+// hostOS is runtime.GOOS; tests replace it.
+var hostOS = runtime.GOOS
+
 // dockerContextFor is the docker context commands use: the flag, else the environment's.
 func dockerContextFor(flag string, getenv func(string) string) string {
-	return runner.ResolveContext(flag, getenv, runtime.GOOS, dockerContextExists)
+	return runner.ResolveContext(flag, getenv, hostOS, coreContextExists)
 }
 
-// dockerContextExists reports whether the docker CLI knows the context name.
-func dockerContextExists(name string) bool {
+// inspectContext runs `docker context inspect name` and returns its stderr; tests replace it.
+var inspectContext = func(ctx context.Context, name string) (string, error) {
+	var stderr strings.Builder
+	cmd := exec.CommandContext(ctx, "docker", "context", "inspect", name)
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	return stderr.String(), err
+}
+
+// contextLookups remembers what docker said during one command, so that the command stays on one context and says
+// why only once.
+var contextLookups = struct {
+	sync.Mutex
+	warn  io.Writer
+	found map[string]bool
+}{warn: io.Discard, found: map[string]bool{}}
+
+// resetContextLookups starts a new command that reports to warn.
+func resetContextLookups(warn io.Writer) {
+	contextLookups.Lock()
+	defer contextLookups.Unlock()
+	contextLookups.warn, contextLookups.found = warn, map[string]bool{}
+}
+
+// coreContextExists reports whether core's own docker context name exists. When it does not, or docker cannot say,
+// it says which context is used instead.
+func coreContextExists(name string) bool {
+	contextLookups.Lock()
+	defer contextLookups.Unlock()
+	if found, ok := contextLookups.found[name]; ok {
+		return found
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, "docker", "context", "inspect", name).Run() == nil
+	stderr, err := inspectContext(ctx, name)
+	contextLookups.found[name] = err == nil
+	if err == nil {
+		return true
+	}
+	fallback := strings.Replace(name, "-lab", "", 1)
+	if strings.Contains(stderr, "context not found") || strings.Contains(stderr, "does not exist") {
+		_, _ = fmt.Fprintf(contextLookups.warn, "mira: docker context %s not found, using %s (`mira vm up` creates core's VM)\n", name, fallback)
+	} else {
+		why := strings.Join(strings.Fields(stderr+" "+err.Error()), " ")
+		_, _ = fmt.Fprintf(contextLookups.warn, "mira: warning: cannot check docker context %s (%s), using %s\n", name, why, fallback)
+	}
+	return false
+}
+
+// hintElsewhere adds to a "no active lab" error the docker contexts that do have one.
+func hintElsewhere(err error, dockerContext string) error {
+	if !errors.Is(err, lab.ErrNoActiveLab) {
+		return err
+	}
+	lines := activeElsewhere(dockerContext)
+	if len(lines) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w\n%s", err, strings.Join(lines, "\n"))
+}
+
+// activeElsewhere says, for each lab that is active on another docker context than dockerContext, how to reach it.
+// It is a hint only: a state that cannot be read gives none.
+func activeElsewhere(dockerContext string) []string {
+	layout, err := homeLayout(os.Getenv)
+	if err != nil {
+		return nil
+	}
+	st, err := lab.Store{Path: layout.State()}.Load()
+	if err != nil {
+		return nil
+	}
+	var lines []string
+	for _, key := range slices.Sorted(maps.Keys(st.Active)) {
+		a, ctx := st.Active[key], key
+		if ctx == "@current" { // the state key of the empty context
+			ctx = ""
+		}
+		if a == nil || ctx == dockerContext {
+			continue
+		}
+		name := a.Lab
+		if a.Course != "" {
+			name = a.Course + "/" + a.Lab
+		}
+		if ctx == "" {
+			lines = append(lines, fmt.Sprintf("lab %s is active on the current docker context; run without --context and MIRA_DOCKER_CONTEXT", name))
+		} else {
+			lines = append(lines, fmt.Sprintf("lab %s is active on docker context %s; add --context %s", name, ctx, ctx))
+		}
+	}
+	return lines
 }
 
 // coreVersion is the version of mira-lab-core in this binary, without "v", or "dev" when it is not a release: core's

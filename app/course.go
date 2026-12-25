@@ -75,6 +75,10 @@ func (b engineBackend) ActiveLab() (string, error) {
 }
 func (b engineBackend) Confirm(p string) bool { return b.Engine.Confirm != nil && b.Engine.Confirm(p) }
 
+func (b engineBackend) RedoTask(ctx context.Context, task string) error {
+	return hintElsewhere(b.Engine.RedoTask(ctx, task), b.Context)
+}
+
 // newCourse builds the `mira course` command tree on the real engine.
 func newCourse(o Options, st streams, tty bool) *cobra.Command {
 	var dockerContext string

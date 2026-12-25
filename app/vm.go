@@ -62,21 +62,29 @@ func installedVMNeeds(o Options) ([]*labspec.VMNeeds, error) {
 	return needs, nil
 }
 
-// runVM writes the embedded VM script to a temp file and runs action with the plan of arch.
+// runVM writes the embedded VM script to a temp file and runs action with the plan of arch. Only `up` reads the
+// courses, so that a broken home never keeps the VM from being looked at or stopped.
 func runVM(o Options, st streams, action, arch string, dryRun bool) error {
-	needs, err := installedVMNeeds(o)
-	if err != nil {
-		return err
+	var needs []*labspec.VMNeeds
+	var err error
+	if action == "up" {
+		if needs, err = installedVMNeeds(o); err != nil {
+			return err
+		}
 	}
 	plan, err := vmprofile.Resolve("default", arch, needs)
 	if err != nil {
 		return err
 	}
-	if dryRun || action == "up" {
+	if action == "up" {
 		modules := cmp.Or(strings.Join(plan.Modules, " "), "none")
 		if _, err := fmt.Fprintf(st.out, "profile %s (%s, %s): %d CPU, %d GiB, swap %d GiB, disk %d GiB; modules: %s\n",
 			plan.Profile, plan.Arch, plan.VMType, plan.CPU, plan.MemoryGiB, plan.SwapGiB, plan.DiskGiB, modules); err != nil {
 			return err
+		}
+		// Once this VM exists it is the default context: a lab elsewhere would seem gone.
+		for _, line := range activeElsewhere("colima-" + plan.Profile) {
+			_, _ = fmt.Fprintln(st.err, "note: "+line)
 		}
 	}
 

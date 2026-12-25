@@ -92,13 +92,18 @@ func Images(tmpl map[string]string, version string, getenv func(string) string) 
 	return out
 }
 
+// amd64VM reports whether the context is an emulated x86_64 lab VM, rdma's or core's.
+func amd64VM(dockerContext string) bool {
+	return dockerContext == "colima-mira-amd64" || dockerContext == "colima-mira-lab-amd64"
+}
+
 // PortSpeed returns the simulated switch port speed in Mb/s (plan D26): MIRA_PORT_SPEED if set, else 200 on the
-// x86_64 lab VM (QEMU, colima-mira-amd64), else 1000.
+// x86_64 lab VM (QEMU, colima-mira[-lab]-amd64), else 1000.
 func PortSpeed(dockerContext string, getenv func(string) string) string {
 	if v := getenv("MIRA_PORT_SPEED"); v != "" {
 		return v
 	}
-	if dockerContext == "colima-mira-amd64" {
+	if amd64VM(dockerContext) {
 		return "200"
 	}
 	return "1000"
@@ -113,12 +118,12 @@ const (
 )
 
 // TimeScale returns the DCQCN time scale S (plan D49): MIRA_DCQCN_TIME_SCALE if set, else the per-arch constant
-// (x86_64 lab VM = colima-mira-amd64, else arm64 / current context).
+// (x86_64 lab VM, see amd64VM; else arm64 / current context).
 func TimeScale(dockerContext string, getenv func(string) string) string {
 	if v := getenv("MIRA_DCQCN_TIME_SCALE"); v != "" {
 		return v
 	}
-	if dockerContext == "colima-mira-amd64" {
+	if amd64VM(dockerContext) {
 		return timeScaleAmd64
 	}
 	return timeScaleArm64
@@ -137,7 +142,7 @@ func StallMs(dockerContext string, getenv func(string) string) string {
 	if v := getenv("MIRA_DCQCN_STALL_MS"); v != "" {
 		return v
 	}
-	if dockerContext == "colima-mira-amd64" {
+	if amd64VM(dockerContext) {
 		return stallMsAmd64
 	}
 	return stallMsArm64

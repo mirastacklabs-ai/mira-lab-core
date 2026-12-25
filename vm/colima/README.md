@@ -26,7 +26,8 @@ mira vm down           # stop it
 - creates a swapfile of the largest `vm.swap_gib`;
 - loads every `vm.modules` of the installed courses.
 
-Run it again after adding a course. It never touches another Colima profile.
+Run it again after adding a course. It never touches another Colima profile, and it never stops a running VM: if
+the VM is too small, stop your lab, run `mira vm down`, then `mira vm up`.
 
 Once the docker context `colima-mira-lab` exists, `mira` uses it by default; before that it uses `colima-mira`.
 `--context` and `MIRA_DOCKER_CONTEXT` override both.
