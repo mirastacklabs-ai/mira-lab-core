@@ -14,7 +14,7 @@ import (
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
-const labsDir = "../../../labs"
+const labsDir = "testdata/labs"
 
 func golden(t *testing.T, name string, got []byte) {
 	t.Helper()

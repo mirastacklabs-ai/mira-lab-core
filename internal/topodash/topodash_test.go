@@ -12,7 +12,7 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
-const labsDir = "../../../labs"
+const labsDir = "testdata/labs"
 
 func TestEthernetName(t *testing.T) {
 	for in, want := range map[string]string{"eth1": "Ethernet0", "eth2": "Ethernet4", "eth3": "Ethernet8", "eth10": "Ethernet36"} {

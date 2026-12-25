@@ -10,7 +10,7 @@ import (
 )
 
 func TestWithPortSpeed(t *testing.T) {
-	src, err := os.ReadFile("../../../gui/grafana/dashboards/fabric.json")
+	src, err := os.ReadFile("testdata/fabric.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,8 +36,8 @@ func TestWithPortSpeed(t *testing.T) {
 }
 
 func TestInjectWritesSpeedAndProvisioningDirs(t *testing.T) {
-	src, _ := os.ReadFile("../../../gui/grafana/dashboards/fabric.json")
-	topo, _ := os.ReadFile("../../../labs/m3-pfc-lossless/m3-pfc-lossless.clab.yml")
+	src, _ := os.ReadFile("testdata/fabric.json")
+	topo, _ := os.ReadFile("testdata/labs/m3-pfc-lossless/m3-pfc-lossless.clab.yml")
 	dir := t.TempDir()
 	if err := os.WriteFile(dir+"/t.clab.yml", topo, 0o644); err != nil {
 		t.Fatal(err)
