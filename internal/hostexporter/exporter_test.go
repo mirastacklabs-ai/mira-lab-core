@@ -5,202 +5,203 @@ package hostexporter
 import (
 	"context"
 	"flag"
-	"net"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
-func readFixture(t *testing.T, name string) []byte {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
+var sources = []string{"stat", "loadavg", "meminfo", "pressure", "diskstats", "netdev", "cgroup"}
+
+func fixtureConfig() Config {
+	return Config{ProcRoot: "testdata/proc", SysRoot: "testdata/sys", Timeout: time.Second}
 }
 
-// fakeRpd serves replies keyed by request line on a unix socket in a temp dir.
-func fakeRpd(t *testing.T, replies map[string]string) string {
+func collect(c Config) string { return string(Collect(context.Background(), c)) }
+
+// copyFixture copies one fixture tree into a temp dir, so a test can break it.
+func copyFixture(t *testing.T, name string) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "rpd.sock")
-	l, err := net.Listen("unix", p)
-	if err != nil {
+	d := t.TempDir()
+	if err := os.CopyFS(d, os.DirFS(filepath.Join("testdata", name))); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = l.Close() })
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
+	return d
+}
+
+func wantUp(t *testing.T, out string, down ...string) {
+	t.Helper()
+	for _, s := range sources {
+		v := "1"
+		for _, d := range down {
+			if d == s {
+				v = "0"
 			}
-			buf := make([]byte, 256)
-			n, _ := c.Read(buf)
-			_, _ = c.Write([]byte(replies[strings.TrimSpace(string(buf[:n]))]))
-			_ = c.Close()
 		}
-	}()
-	return p
-}
-
-func fakeDcb(t *testing.T, body string) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "mira-dcb")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil { //nolint:gosec // test script
-		t.Fatal(err)
-	}
-	return p
-}
-
-func goodConfig(t *testing.T) Config {
-	t.Helper()
-	return Config{
-		Interface: "eth1",
-		SocketPath: fakeRpd(t, map[string]string{
-			"show counters json": "OK\n" + string(readFixture(t, "rpd-counters.json")),
-			"show flows json":    "OK\n" + string(readFixture(t, "rpd-flows.json")),
-		}),
-		DcbPath:     fakeDcb(t, "cat testdata/dcb-pfc.json"),
-		SysRoot:     "testdata/sys",
-		RdmaDevFile: "testdata/rdma-dev",
-		Timeout:     time.Second,
+		if line := `mira_host_source_up{source="` + s + `"} ` + v + "\n"; !strings.Contains(out, line) {
+			t.Errorf("missing %q", line)
+		}
 	}
 }
 
-func TestGolden(t *testing.T) {
-	got := Collect(context.Background(), goodConfig(t))
+func TestCollectGolden(t *testing.T) {
+	got := collect(fixtureConfig())
 	golden := filepath.Join("testdata", "golden.txt")
 	if *update {
-		if err := os.WriteFile(golden, got, 0o644); err != nil { //nolint:gosec // test fixture
+		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil { //nolint:gosec // fixture
 			t.Fatal(err)
 		}
 	}
-	if want := readFixture(t, "golden.txt"); string(got) != string(want) {
-		t.Fatalf("output differs from golden.txt (go test -run Golden -update):\n%s", got)
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("output differs from golden:\n%s", got)
 	}
 }
 
-func TestSourceFailures(t *testing.T) {
-	cases := []struct {
-		name   string
-		mutate func(*Config)
-		down   string
-	}{
-		{"no socket", func(c *Config) { c.SocketPath = filepath.Join(t.TempDir(), "none") }, "dcqcn"},
-		{"rpd ERR", func(c *Config) { c.SocketPath = fakeRpd(t, map[string]string{"show counters json": "ERR boom\n"}) }, "dcqcn"},
-		{"rpd bad json", func(c *Config) {
-			c.SocketPath = fakeRpd(t, map[string]string{"show counters json": "OK\n{nope", "show flows json": "OK\n{}"})
-		}, "dcqcn"},
-		{"rpd no OK", func(c *Config) { c.SocketPath = fakeRpd(t, map[string]string{"show counters json": "hello"}) }, "dcqcn"},
-		{"dcb missing", func(c *Config) { c.DcbPath = "/nonexistent/mira-dcb" }, "pfc"},
-		{"dcb exit 1", func(c *Config) { c.DcbPath = fakeDcb(t, "exit 1") }, "pfc"},
-		{"dcb bad json", func(c *Config) { c.DcbPath = fakeDcb(t, "echo '{'") }, "pfc"},
-		{"dcb wrong shape", func(c *Config) { c.DcbPath = fakeDcb(t, "echo '{}'") }, "pfc"},
-		{"no sysfs", func(c *Config) { c.SysRoot = t.TempDir() }, "rdma"},
-		{"no netdev", func(c *Config) { c.Interface = "eth9" }, "netdev"},
+func TestCollectFamilies(t *testing.T) {
+	out := collect(fixtureConfig())
+	for _, f := range strings.Fields(`cpu_seconds_total context_switches_total forks_total procs_running procs_blocked
+		load1 load5 load15 memory_bytes pressure_seconds_total disk_read_bytes_total disk_written_bytes_total
+		disk_io_seconds_total net_receive_bytes_total net_receive_packets_total net_receive_drops_total
+		net_transmit_bytes_total net_transmit_packets_total net_transmit_drops_total source_up`) {
+		checkFamily(t, out, "mira_host_"+f)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			c := goodConfig(t)
-			tc.mutate(&c)
-			out := string(Collect(context.Background(), c))
-			if !strings.Contains(out, `mira_host_exporter_source_up{source="`+tc.down+`"} 0`) {
-				t.Errorf("%s not reported down:\n%s", tc.down, out)
-			}
-			for _, s := range []string{"dcqcn", "pfc", "rdma", "netdev"} {
-				if s == tc.down || (tc.name == "no sysfs" && s == "netdev") {
-					continue
-				}
-				if !strings.Contains(out, `source_up{source="`+s+`"} 1`) {
-					t.Errorf("source %s should be up:\n%s", s, out)
-				}
-			}
-		})
+	for _, f := range []string{"cpu_usage_seconds_total", "cpu_throttled_seconds_total", "memory_bytes", "pressure_seconds_total"} {
+		checkFamily(t, out, "mira_cgroup_"+f)
+	}
+	wantUp(t, out)
+}
+
+func checkFamily(t *testing.T, out, name string) {
+	t.Helper()
+	typ := "gauge"
+	if strings.HasSuffix(name, "_total") {
+		typ = "counter"
+	}
+	if !strings.Contains(out, "# TYPE "+name+" "+typ+"\n") {
+		t.Errorf("no %s TYPE for %s", typ, name)
+	}
+	if !strings.Contains(out, "\n"+name+"{") && !strings.Contains(out, "\n"+name+" ") {
+		t.Errorf("no sample for %s", name)
 	}
 }
 
-func TestHangingDcbTimesOut(t *testing.T) {
-	c := goodConfig(t)
-	c.DcbPath = fakeDcb(t, "sleep 5")
+func TestCollectMissingPSI(t *testing.T) {
+	c := fixtureConfig()
+	c.ProcRoot = copyFixture(t, "proc")
+	if err := os.RemoveAll(filepath.Join(c.ProcRoot, "pressure")); err != nil {
+		t.Fatal(err)
+	}
+	out := collect(c)
+	if strings.Contains(out, "mira_host_pressure_seconds_total") {
+		t.Error("pressure family present without /proc/pressure")
+	}
+	wantUp(t, out, "pressure")
+}
+
+func TestCollectCgroupScopesOnly(t *testing.T) {
+	out := collect(fixtureConfig())
+	got := map[string]bool{}
+	for _, m := range regexp.MustCompile(`container="([^"]*)"`).FindAllStringSubmatch(out, -1) {
+		got[m[1]] = true
+	}
+	if len(got) != 2 || !got["ad02729cd133"] || !got["02fdfe2b3323"] {
+		t.Errorf("containers = %v, want the two docker scopes", got)
+	}
+
+	c := fixtureConfig()
+	c.SysRoot = copyFixture(t, "sys")
+	// cgroup v1: no cgroup.controllers at the root.
+	if err := os.Remove(filepath.Join(c.SysRoot, "fs/cgroup/cgroup.controllers")); err != nil {
+		t.Fatal(err)
+	}
+	out = collect(c)
+	if strings.Contains(out, "mira_cgroup_") {
+		t.Error("cgroup series on a cgroup v1 layout")
+	}
+	wantUp(t, out, "cgroup")
+}
+
+// A container that loses a file (controller off, or exiting) only loses those series.
+func TestCollectCgroupPartialContainer(t *testing.T) {
+	c := fixtureConfig()
+	c.SysRoot = copyFixture(t, "sys")
+	err := fs.WalkDir(os.DirFS(c.SysRoot), ".", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == "memory.current" {
+			return os.Remove(filepath.Join(c.SysRoot, p))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := collect(c)
+	if strings.Contains(out, "mira_cgroup_memory_bytes") || !strings.Contains(out, "mira_cgroup_cpu_usage_seconds_total{") {
+		t.Errorf("unexpected cgroup series:\n%s", out)
+	}
+	wantUp(t, out)
+}
+
+func TestCollectTimeout(t *testing.T) {
+	c := fixtureConfig()
+	c.ProcRoot = copyFixture(t, "proc")
 	c.Timeout = 200 * time.Millisecond
+	stat := filepath.Join(c.ProcRoot, "stat")
+	if err := os.Remove(stat); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(stat, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { // release the reader still blocked in open
+		if f, err := os.OpenFile(stat, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = f.Close()
+		}
+	})
 	start := time.Now()
-	out := string(Collect(context.Background(), c))
-	if time.Since(start) > 2*time.Second {
-		t.Fatal("scrape not bounded by the source timeout")
+	out := collect(c)
+	if d := time.Since(start); d > c.Timeout+200*time.Millisecond {
+		t.Errorf("Collect took %v", d)
 	}
-	if !strings.Contains(out, `source_up{source="pfc"} 0`) {
-		t.Errorf("hanging dcb not down:\n%s", out)
-	}
+	wantUp(t, out, "stat")
 }
 
-func TestRdmaDevicesFallbackOwnNetdev(t *testing.T) {
-	c := goodConfig(t)
-	c.RdmaDevFile = filepath.Join(t.TempDir(), "absent")
-	out := string(Collect(context.Background(), c))
-	if strings.Contains(out, `dev="rxe-other"`) || !strings.Contains(out, `dev="rxe-lab-h1-abc123"`) {
-		t.Errorf("expected only the device bound to eth1:\n%s", out)
+func TestDiskSkipsLoopAndRam(t *testing.T) {
+	out := collect(fixtureConfig())
+	if !strings.Contains(out, `device="vda"`) {
+		t.Error("vda missing")
 	}
-	c.Interface = "eth9"
-	if out := string(Collect(context.Background(), c)); !strings.Contains(out, `source_up{source="rdma"} 0`) {
-		t.Errorf("no matching device must be source_up 0:\n%s", out)
-	}
-}
-
-func TestOutputCapped(t *testing.T) {
-	if _, err := runCapped(context.Background(), "/bin/sh", "-c", "head -c 3000000 /dev/zero"); err == nil {
-		t.Error("oversized output accepted")
-	}
-}
-
-func TestEscapeLabel(t *testing.T) {
-	if got := escapeLabel("a\\b\"c\nd"); got != `a\\b\"c\nd` {
-		t.Errorf("got %q", got)
+	if strings.Contains(out, `device="loop`) || strings.Contains(out, `device="ram`) {
+		t.Error("loop/ram devices exported")
 	}
 }
 
 func TestHandler(t *testing.T) {
-	h := Handler(goodConfig(t))
-	for path, code := range map[string]int{"/metrics": 200, "/": 404, "/foo": 404} {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != code {
-			t.Errorf("%s: %d, want %d", path, rec.Code, code)
-		}
-	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/metrics", nil))
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Errorf("POST: %d", rec.Code)
-	}
-}
-
-func TestRdmaNetlinkFallback(t *testing.T) {
-	c := goodConfig(t)
-	c.SysRoot = "testdata/sys-norxe"
-	c.RdmaDevFile = filepath.Join(t.TempDir(), "absent")
-	c.RdmaPath = fakeDcb(t, "cat testdata/rdma-stat.json")
-	out := string(Collect(context.Background(), c))
-	for _, want := range []string{
-		`mira_host_rdma_counter_total{counter="sent_pkts",dev="rxe-nl"} 10`,
-		`mira_host_rdma_counter_total{counter="link_downed",dev="rxe-nl"} 0`,
-		`source_up{source="rdma"} 1`,
+	h := Handler(fixtureConfig())
+	for _, tc := range []struct {
+		method, path string
+		code         int
+	}{
+		{http.MethodGet, "/metrics", 200},
+		{http.MethodHead, "/metrics", 200},
+		{http.MethodPost, "/metrics", 405},
+		{http.MethodGet, "/", 404},
 	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q:\n%s", want, out)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+		if w.Code != tc.code {
+			t.Errorf("%s %s = %d, want %d", tc.method, tc.path, w.Code, tc.code)
 		}
-	}
-	if strings.Contains(out, `"port"`) {
-		t.Error("port leaked as a counter")
-	}
-	c.RdmaPath = fakeDcb(t, "exit 1")
-	if out := string(Collect(context.Background(), c)); !strings.Contains(out, `source_up{source="rdma"} 0`) {
-		t.Errorf("failing rdma not down:\n%s", out)
 	}
 }

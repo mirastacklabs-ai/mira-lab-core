@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package hostexporter renders the Prometheus text exposition of one mira-host: DCQCN agent (rpd.sock), PFC agent
-// (mira-dcb), RDMA hw_counters and netdev statistics. Everything is read per scrape; nothing is cached (spec P5 §3).
+// Package hostexporter renders the Prometheus text exposition of one Linux host from /proc and cgroup v2: CPU,
+// load, memory, pressure, disk, network and per-container usage. Everything is read per scrape; nothing is cached.
 package hostexporter
 
 import (

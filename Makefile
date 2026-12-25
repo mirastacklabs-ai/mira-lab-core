@@ -17,6 +17,7 @@ GORELEASER_IMAGE ?= goreleaser/goreleaser:v2.20.5@sha256:f7b88afd5a1bcb05c66068d
 
 # Version stamped into bin/mira (empty = "dev").
 VERSION          ?=
+HOST_EXPORTER_IMAGE ?= mira-host-exporter:dev
 
 GO_TARGETS       := linux/amd64 linux/arm64 darwin/arm64
 GO_CMDS          := mira mira-host-exporter mira-mcp-it
@@ -31,7 +32,7 @@ GO_RUN           = $(DOCKER) run --rm --user $(UID_GID) -e HOME=/tmp -e GOPATH=/
 
 .DEFAULT_GOAL := help
 .PHONY: help lint lint-md lint-sh lint-actions go-test go-lint go-vet-darwin go-build spdx-check \
-        docs-ref docs-ref-check release-snapshot third-party-notices notices-check
+        docs-ref docs-ref-check release-snapshot third-party-notices notices-check host-exporter-image
 
 help: ## Show this help
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  \033[36m%-13s\033[0m %s\n",$$1,$$2}' $(MAKEFILE_LIST)
@@ -63,6 +64,9 @@ go-build: ## Cross-compile mira, mira-host-exporter and mira-mcp-it (linux/amd64
 	@for c in $(GO_CMDS); do for t in $(GO_TARGETS); do os=$${t%/*}; arch=$${t#*/}; echo "build $$c-$$os-$$arch"; \
 	  $(GO_RUN) -e CGO_ENABLED=0 -e GOOS=$$os -e GOARCH=$$arch $(GO_IMAGE) \
 	  go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$(VERSION)" -o bin/$$c-$$os-$$arch ./cmd/$$c || exit 1; done; done
+
+host-exporter-image: ## Build the mira-host-exporter image (HOST_EXPORTER_IMAGE=<ref>, VERSION=<v>)
+	$(DOCKER) build -f cmd/mira-host-exporter/Dockerfile --build-arg VERSION=$(VERSION) -t $(HOST_EXPORTER_IMAGE) .
 
 spdx-check: ## Fail if a source file lacks an SPDX-License-Identifier header
 	@$(GO_RUN) $(GO_IMAGE) sh -c 'missing=$$(find . \( -name .git -o -name .superpowers -o -name testdata \) -prune -o -type f \

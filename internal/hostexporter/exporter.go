@@ -3,54 +3,39 @@
 package hostexporter
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math"
-	"net"
+	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"sort"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// cnpPrio is the priority a CNP travels in (mira-rpd sends it in priority 6, P4 spec §5); the agent's CNP
-// counters are per host, so they carry this priority as their prio label.
-const cnpPrio = "6"
-
-// maxReply bounds what is read from any one source.
+// maxReply bounds what is read from any one file.
 const maxReply = 1 << 20
+
+const (
+	userHZ     = 100 // unit of /proc/stat times
+	sectorSize = 512 // unit of /proc/diskstats sectors, whatever the device's own sector size
+)
 
 // Config names every external input, so tests can point them at fixtures.
 type Config struct {
-	Interface   string        // data netdev (default eth1), the dev label of PFC and DCQCN series
-	SocketPath  string        // mira-rpd control socket
-	DcbPath     string        // mira-dcb binary
-	RdmaPath    string        // rdma (iproute2) binary: fallback when sysfs has no hw_counters (rxe on kernel 7.x)
-	SysRoot     string        // root of /sys
-	RdmaDevFile string        // file naming this port's RDMA device (written by mira-host-init); empty or missing: the device whose netdev is Interface
-	Timeout     time.Duration // per-source budget, capped at 1 s
+	ProcRoot string        // root of the host's /proc
+	SysRoot  string        // root of the host's /sys
+	Timeout  time.Duration // per-source budget, capped at 1 s
 }
 
 // DefaultConfig is the in-container layout.
 func DefaultConfig() Config {
-	return Config{
-		Interface:   "eth1",
-		SocketPath:  "/run/mira/rpd.sock",
-		DcbPath:     "/usr/local/sbin/mira-dcb",
-		RdmaPath:    "rdma",
-		SysRoot:     "/sys",
-		RdmaDevFile: "/run/mira/rdma-dev",
-		Timeout:     time.Second,
-	}
+	return Config{ProcRoot: "/host/proc", SysRoot: "/host/sys", Timeout: time.Second}
 }
 
 func (c Config) timeout() time.Duration {
@@ -82,7 +67,10 @@ func Collect(ctx context.Context, c Config) []byte {
 		name string
 		fn   func(context.Context, Config, *registry) error
 	}
-	srcs := []src{{"dcqcn", collectDCQCN}, {"pfc", collectPFC}, {"rdma", collectRDMA}, {"netdev", collectNetdev}}
+	srcs := []src{
+		{"stat", collectStat}, {"loadavg", collectLoadavg}, {"meminfo", collectMeminfo}, {"pressure", collectPressure},
+		{"diskstats", collectDiskstats}, {"netdev", collectNetdev}, {"cgroup", collectCgroup},
+	}
 	regs := make([]*registry, len(srcs))
 	errs := make([]error, len(srcs))
 	var wg sync.WaitGroup
@@ -122,272 +110,341 @@ func Collect(ctx context.Context, c Config) []byte {
 				out.fams[n] = f
 			}
 		}
-		out.add("mira_host_exporter_source_up", "gauge", "1 if the source was read in this scrape, else 0.", up, "source", s.name)
+		out.add("mira_host_source_up", "gauge", "1 if the source was read in this scrape, else 0.", up, "source", s.name)
 	}
 	return out.render()
 }
 
-// finite reports whether v is a usable non-negative number.
-func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 }
-
-// capWriter keeps at most max bytes and fails the write beyond that, which makes the command fail.
-type capWriter struct {
-	buf bytes.Buffer
-	max int
-}
-
-func (w *capWriter) Write(p []byte) (int, error) {
-	if w.buf.Len()+len(p) > w.max {
-		return 0, errors.New("output exceeds limit")
-	}
-	return w.buf.Write(p)
-}
-
-// runCapped runs a command and returns its stdout, at most maxReply bytes.
-func runCapped(ctx context.Context, path string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // path is configuration
-	cmd.WaitDelay = 100 * time.Millisecond
-	w := &capWriter{max: maxReply}
-	cmd.Stdout = w
-	if err := cmd.Run(); err != nil {
-		return nil, err
-	}
-	return w.buf.Bytes(), nil
-}
-
-// ---- DCQCN (rpd.sock) ----
-
-type rpdCounters struct {
-	CnpSent       uint64 `json:"cnp_sent"`
-	CnpSuppressed uint64 `json:"cnp_suppressed"`
-	CnpRx         uint64 `json:"cnp_rx"`
-	NpCE          uint64 `json:"np_ce"`
-	RateCuts      uint64 `json:"rate_cuts"`
-	RpSlotsFull   uint64 `json:"rp_slots_full"`
-}
-
-type rpdFlows struct {
-	Flows []struct {
-		Peer   string  `json:"peer"`
-		Lqpn   uint64  `json:"lqpn"`
-		RcKbps uint64  `json:"rc_kbps"`
-		RtKbps uint64  `json:"rt_kbps"`
-		Alpha  float64 `json:"alpha"`
-	} `json:"flows"`
-}
-
-// rpdQuery sends one request line and returns the body after the "OK\n" status line.
-func rpdQuery(ctx context.Context, path, req string) ([]byte, error) {
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", path)
+func readFile(path string) (string, error) {
+	f, err := os.Open(path) //nolint:gosec // fixed names under the configured roots
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	defer func() { _ = conn.Close() }()
-	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(dl)
-	}
-	if _, err := conn.Write([]byte(req + "\n")); err != nil {
-		return nil, err
-	}
-	b, err := io.ReadAll(io.LimitReader(conn, maxReply))
-	if err != nil && len(b) == 0 {
-		return nil, err
-	}
-	if bytes.HasPrefix(b, []byte("ERR ")) {
-		return nil, fmt.Errorf("rpd: %s", strings.TrimSpace(string(b[4:])))
-	}
-	body, ok := bytes.CutPrefix(b, []byte("OK\n"))
-	if !ok {
-		return nil, errors.New("rpd: malformed reply")
-	}
-	return body, nil
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, maxReply))
+	return string(b), err
 }
 
-func collectDCQCN(ctx context.Context, c Config, r *registry) error {
-	if _, err := os.Stat(c.SocketPath); err != nil {
-		return err
-	}
-	cb, err := rpdQuery(ctx, c.SocketPath, "show counters json")
-	if err != nil {
-		return err
-	}
-	var cnt rpdCounters
-	if err := json.Unmarshal(cb, &cnt); err != nil {
-		return fmt.Errorf("rpd counters: %w", err)
-	}
-	fb, err := rpdQuery(ctx, c.SocketPath, "show flows json")
-	if err != nil {
-		return err
-	}
-	var fl rpdFlows
-	if err := json.Unmarshal(fb, &fl); err != nil {
-		return fmt.Errorf("rpd flows: %w", err)
-	}
-	dev := c.Interface
-	u := func(v uint64) string { return strconv.FormatUint(v, 10) }
-	r.add("mira_host_cnp_sent_total", "counter", "CNPs sent by the notification point.", u(cnt.CnpSent), "dev", dev, "prio", cnpPrio)
-	r.add("mira_host_cnp_rx_total", "counter", "CNPs received by the reaction point.", u(cnt.CnpRx), "dev", dev, "prio", cnpPrio)
-	r.add("mira_host_cnp_suppressed_total", "counter", "CNPs suppressed by the NP interval filter.", u(cnt.CnpSuppressed), "dev", dev, "prio", cnpPrio)
-	r.add("mira_host_np_ce_total", "counter", "CE-marked packets seen by the notification point.", u(cnt.NpCE), "dev", dev)
-	r.add("mira_host_rp_rate_cuts_total", "counter", "Rate cuts applied by the reaction point.", u(cnt.RateCuts), "dev", dev)
-	r.add("mira_host_rp_slots_full_total", "counter", "Flows not rate-limited because all RP slots were in use.", u(cnt.RpSlotsFull), "dev", dev)
-	f := func(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
-	for _, fw := range fl.Flows {
-		if !finite(fw.Alpha) {
-			continue
-		}
-		l := []string{"dev", dev, "peer", fw.Peer, "qpn", u(fw.Lqpn)}
-		r.add("mira_host_rp_rate_bps", "gauge", "Current DCQCN rate of a flow in bit/s.", u(fw.RcKbps*1000), l...)
-		r.add("mira_host_rp_target_bps", "gauge", "Current DCQCN target rate of a flow in bit/s.", u(fw.RtKbps*1000), l...)
-		r.add("mira_host_rp_alpha", "gauge", "DCQCN congestion estimate alpha of a flow, 0 to 1.", f(fw.Alpha), l...)
-	}
-	return nil
-}
+func formatFloat(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
-// ---- PFC (mira-dcb) ----
+func formatUint(v uint64) string { return strconv.FormatUint(v, 10) }
 
-type dcbPFC struct {
-	PFC struct {
-		PrioPFC     map[string]string `json:"prio-pfc"`
-		Requests    map[string]uint64 `json:"requests"`
-		Indications map[string]uint64 `json:"indications"`
-		Drops       map[string]uint64 `json:"drops"`
-	} `json:"pfc"`
-}
-
-func collectPFC(ctx context.Context, c Config, r *registry) error {
-	out, err := runCapped(ctx, c.DcbPath, "-j", "pfc", "show", "dev", c.Interface)
-	if err != nil {
-		return fmt.Errorf("mira-dcb: %w", err)
-	}
-	var d dcbPFC
-	if err := json.Unmarshal(out, &d); err != nil {
-		return fmt.Errorf("mira-dcb json: %w", err)
-	}
-	if d.PFC.PrioPFC == nil {
-		return errors.New("mira-dcb json: no prio-pfc")
-	}
-	for p, st := range d.PFC.PrioPFC {
-		en := "0"
-		if st == "on" {
-			en = "1"
-		}
-		r.add("mira_host_pfc_enabled", "gauge", "1 if PFC is enabled on the priority.", en, "dev", c.Interface, "priority", p)
-	}
-	emit := func(name, help string, m map[string]uint64) {
-		for p, v := range m {
-			r.add(name, "counter", help, strconv.FormatUint(v, 10), "dev", c.Interface, "priority", p)
-		}
-	}
-	emit("mira_host_pfc_tx_total", "PFC pause requests sent, per priority.", d.PFC.Requests)
-	emit("mira_host_pfc_rx_total", "PFC pause indications received, per priority.", d.PFC.Indications)
-	emit("mira_host_pfc_drops_total", "Packets dropped by the PFC agent, per priority.", d.PFC.Drops)
-	return nil
-}
-
-// ---- RDMA hw_counters ----
-
-func rdmaDevices(c Config) []string {
-	if b, err := os.ReadFile(c.RdmaDevFile); err == nil {
-		if n := strings.TrimSpace(string(b)); n != "" && !strings.ContainsAny(n, "/\x00") {
-			return []string{n}
-		}
-	}
-	// Devices are visible in every netns: take only the one bound to this port's netdev, never all of them.
-	m, _ := filepath.Glob(filepath.Join(c.SysRoot, "class/infiniband/*"))
-	var own []string
-	for _, p := range m {
-		b, err := os.ReadFile(filepath.Join(p, "ports/1/gid_attrs/ndevs/0"))
-		if err == nil && strings.TrimSpace(string(b)) == c.Interface {
-			own = append(own, filepath.Base(p))
-		}
-	}
-	sort.Strings(own)
-	return own
-}
-
-func collectRDMA(ctx context.Context, c Config, r *registry) error {
-	devs := rdmaDevices(c)
-	read := 0
-	add := func(dev, name, v string) {
-		r.add("mira_host_rdma_counter_total", "counter", "RDMA device counters, named as the kernel gives them.", v, "counter", name, "dev", dev)
-		read++
-	}
-	for _, dev := range devs {
-		dir := filepath.Join(c.SysRoot, "class/infiniband", dev, "ports/1/hw_counters")
-		ents, err := os.ReadDir(dir)
+// parseUints parses every field as an unsigned number.
+func parseUints(fields []string) ([]uint64, error) {
+	out := make([]uint64, len(fields))
+	for i, f := range fields {
+		v, err := strconv.ParseUint(f, 10, 64)
 		if err != nil {
-			// rxe on recent kernels has no sysfs hw_counters; the same counters come over netlink.
-			if m, err := rdmaStat(ctx, c, dev); err == nil {
-				for k, v := range m {
-					add(dev, k, v)
-				}
-			}
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+// ---- /proc/stat ----
+
+var cpuModes = []string{"user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal"}
+
+func collectStat(_ context.Context, c Config, r *registry) error {
+	s, err := readFile(filepath.Join(c.ProcRoot, "stat"))
+	if err != nil {
+		return err
+	}
+	scalars := map[string]struct{ name, typ, help string }{
+		"ctxt":          {"mira_host_context_switches_total", "counter", "Context switches since boot."},
+		"processes":     {"mira_host_forks_total", "counter", "Processes and threads created since boot."},
+		"procs_running": {"mira_host_procs_running", "gauge", "Tasks that are running or runnable."},
+		"procs_blocked": {"mira_host_procs_blocked", "gauge", "Tasks blocked waiting for I/O."},
+	}
+	cpus, found := 0, 0
+	for line := range strings.Lines(s) {
+		f := strings.Fields(line)
+		if len(f) < 2 {
 			continue
 		}
-		for _, e := range ents {
-			if ctx.Err() != nil {
-				return ctx.Err()
+		if m, ok := scalars[f[0]]; ok {
+			v, err := strconv.ParseUint(f[1], 10, 64)
+			if err != nil {
+				return fmt.Errorf("stat %s: %w", f[0], err)
 			}
-			if v, ok := readUint(filepath.Join(dir, e.Name())); ok {
-				add(dev, e.Name(), v)
-			}
+			r.add(m.name, m.typ, m.help, formatUint(v))
+			found++
+			continue
 		}
+		// Per-CPU lines only: the "cpu" total is the sum of them.
+		cpu, ok := strings.CutPrefix(f[0], "cpu")
+		if !ok || cpu == "" {
+			continue
+		}
+		v, err := parseUints(f[1:])
+		if err != nil {
+			return fmt.Errorf("stat %s: %w", f[0], err)
+		}
+		for i, mode := range cpuModes[:min(len(cpuModes), len(v))] {
+			r.add("mira_host_cpu_seconds_total", "counter", "CPU time per mode.",
+				formatFloat(float64(v[i])/userHZ), "cpu", cpu, "mode", mode)
+		}
+		cpus++
 	}
-	if read == 0 {
-		return errors.New("no RDMA counters readable")
+	if cpus == 0 || found != len(scalars) {
+		return errors.New("stat: incomplete")
 	}
 	return nil
 }
 
-// rdmaStat runs `rdma -j statistic show link <dev>/1` and returns its numeric fields.
-func rdmaStat(ctx context.Context, c Config, dev string) (map[string]string, error) {
-	out, err := runCapped(ctx, c.RdmaPath, "-j", "statistic", "show", "link", dev+"/1")
+// ---- /proc/loadavg ----
+
+func collectLoadavg(_ context.Context, c Config, r *registry) error {
+	s, err := readFile(filepath.Join(c.ProcRoot, "loadavg"))
+	if err != nil {
+		return err
+	}
+	f := strings.Fields(s)
+	if len(f) < 3 {
+		return errors.New("loadavg: short")
+	}
+	for i, m := range []string{"1", "5", "15"} {
+		v, err := strconv.ParseFloat(f[i], 64)
+		if err != nil {
+			return fmt.Errorf("loadavg: %w", err)
+		}
+		r.add("mira_host_load"+m, "gauge", m+" minute load average.", formatFloat(v))
+	}
+	return nil
+}
+
+// ---- /proc/meminfo ----
+
+var memFields = map[string]bool{
+	"MemTotal": true, "MemFree": true, "MemAvailable": true, "Buffers": true, "Cached": true,
+	"SwapTotal": true, "SwapFree": true, "Dirty": true,
+}
+
+func collectMeminfo(_ context.Context, c Config, r *registry) error {
+	s, err := readFile(filepath.Join(c.ProcRoot, "meminfo"))
+	if err != nil {
+		return err
+	}
+	n := 0
+	for line := range strings.Lines(s) {
+		name, rest, _ := strings.Cut(line, ":")
+		f := strings.Fields(rest)
+		if !memFields[name] || len(f) == 0 {
+			continue
+		}
+		v, err := strconv.ParseUint(f[0], 10, 64)
+		if err != nil {
+			return fmt.Errorf("meminfo %s: %w", name, err)
+		}
+		r.add("mira_host_memory_bytes", "gauge", "Memory by /proc/meminfo field.", formatUint(v*1024), "field", name)
+		n++
+	}
+	if n == 0 {
+		return errors.New("meminfo: no known field")
+	}
+	return nil
+}
+
+// ---- pressure stall information ----
+
+var resources = []string{"cpu", "memory", "io"}
+
+// pressure reads one PSI file and returns the stalled seconds per kind (some, full).
+func pressure(path string) (map[string]string, error) {
+	s, err := readFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var rows []map[string]any
-	if err := json.Unmarshal(out, &rows); err != nil || len(rows) == 0 {
-		return nil, errors.New("rdma stat: bad json")
-	}
-	m := map[string]string{}
-	for k, v := range rows[0] {
-		if f, ok := v.(float64); ok && k != "port" && finite(f) && f < 1<<63 {
-			m[k] = strconv.FormatUint(uint64(f), 10)
+	out := map[string]string{}
+	for line := range strings.Lines(s) {
+		f := strings.Fields(line)
+		if len(f) == 0 || (f[0] != "some" && f[0] != "full") {
+			continue
+		}
+		for _, kv := range f[1:] {
+			if t, ok := strings.CutPrefix(kv, "total="); ok {
+				v, err := strconv.ParseUint(t, 10, 64)
+				if err != nil {
+					return nil, err
+				}
+				out[f[0]] = formatFloat(float64(v) / 1e6)
+			}
 		}
 	}
-	return m, nil
+	if len(out) == 0 {
+		return nil, errors.New("pressure: no totals")
+	}
+	return out, nil
 }
 
-// ---- netdev ----
+func collectPressure(_ context.Context, c Config, r *registry) error {
+	for _, res := range resources {
+		p, err := pressure(filepath.Join(c.ProcRoot, "pressure", res))
+		if err != nil {
+			return err
+		}
+		for kind, v := range p {
+			r.add("mira_host_pressure_seconds_total", "counter", "Time stalled on a resource (PSI).", v,
+				"resource", res, "kind", kind)
+		}
+	}
+	return nil
+}
 
-func readUint(path string) (string, bool) {
-	b, err := os.ReadFile(path)
+// ---- /proc/diskstats ----
+
+func collectDiskstats(_ context.Context, c Config, r *registry) error {
+	s, err := readFile(filepath.Join(c.ProcRoot, "diskstats"))
 	if err != nil {
-		return "", false
+		return err
 	}
-	s := strings.TrimSpace(string(b))
-	if _, err := strconv.ParseUint(s, 10, 64); err != nil {
-		return "", false
+	for line := range strings.Lines(s) {
+		f := strings.Fields(line)
+		if len(f) < 14 || strings.HasPrefix(f[2], "loop") || strings.HasPrefix(f[2], "ram") {
+			continue
+		}
+		v, err := parseUints(f[3:14])
+		if err != nil {
+			return fmt.Errorf("diskstats %s: %w", f[2], err)
+		}
+		r.add("mira_host_disk_read_bytes_total", "counter", "Bytes read from the device.",
+			formatUint(v[2]*sectorSize), "device", f[2])
+		r.add("mira_host_disk_written_bytes_total", "counter", "Bytes written to the device.",
+			formatUint(v[6]*sectorSize), "device", f[2])
+		r.add("mira_host_disk_io_seconds_total", "counter", "Time the device had I/O in progress.",
+			formatFloat(float64(v[9])/1000), "device", f[2])
 	}
-	return s, true
+	return nil
 }
+
+// ---- /proc/1/net/dev ----
 
 func collectNetdev(_ context.Context, c Config, r *registry) error {
-	dir := filepath.Join(c.SysRoot, "class/net", c.Interface, "statistics")
-	for _, d := range []string{"rx", "tx"} {
-		for _, k := range []string{"bytes", "packets"} {
-			if _, ok := readUint(filepath.Join(dir, d+"_"+k)); !ok {
-				return fmt.Errorf("netdev %s: %s_%s unreadable", c.Interface, d, k)
+	// PID 1's view is the VM's network namespace; <proc>/net/dev would be the exporter's own.
+	s, err := readFile(filepath.Join(c.ProcRoot, "1/net/dev"))
+	if err != nil {
+		return err
+	}
+	cols := []struct {
+		i         int
+		dir, what string
+	}{
+		{0, "receive", "bytes"},
+		{1, "receive", "packets"},
+		{3, "receive", "drops"},
+		{8, "transmit", "bytes"},
+		{9, "transmit", "packets"},
+		{11, "transmit", "drops"},
+	}
+	n := 0
+	for line := range strings.Lines(s) {
+		dev, rest, ok := strings.Cut(line, ":")
+		if !ok { // the two header lines
+			continue
+		}
+		dev = strings.TrimSpace(dev)
+		f := strings.Fields(rest)
+		if len(f) < 16 {
+			return fmt.Errorf("netdev %s: short line", dev)
+		}
+		v, err := parseUints(f[:16])
+		if err != nil {
+			return fmt.Errorf("netdev %s: %w", dev, err)
+		}
+		for _, col := range cols {
+			r.add("mira_host_net_"+col.dir+"_"+col.what+"_total", "counter",
+				"Interface "+col.dir+" "+col.what+".", formatUint(v[col.i]), "dev", dev)
+		}
+		n++
+	}
+	if n == 0 {
+		return errors.New("netdev: no interface")
+	}
+	return nil
+}
+
+// ---- cgroup v2 ----
+
+var (
+	scopeName = regexp.MustCompile(`^docker-([0-9a-f]{64})\.scope$`) // systemd cgroup driver
+	hexID     = regexp.MustCompile(`^[0-9a-f]{64}$`)                 // cgroupfs driver: docker/<id>
+)
+
+// containerID returns the short id of a container's cgroup directory, or "".
+func containerID(path string) string {
+	name := filepath.Base(path)
+	if m := scopeName.FindStringSubmatch(name); m != nil {
+		return m[1][:12]
+	}
+	if filepath.Base(filepath.Dir(path)) == "docker" && hexID.MatchString(name) {
+		return name[:12]
+	}
+	return ""
+}
+
+func collectCgroup(ctx context.Context, c Config, r *registry) error {
+	root := filepath.Join(c.SysRoot, "fs/cgroup")
+	if _, err := os.Stat(filepath.Join(root, "cgroup.controllers")); err != nil {
+		return fmt.Errorf("not cgroup v2: %w", err)
+	}
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			if path == root {
+				return err
+			}
+			return nil // a cgroup removed during the walk
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		id := containerID(path)
+		if id == "" {
+			return nil
+		}
+		addContainer(r, path, id)
+		return fs.SkipDir
+	})
+}
+
+// addContainer adds what is readable: a controller may be off, or the container may be exiting.
+func addContainer(r *registry, dir, id string) {
+	if s, err := readFile(filepath.Join(dir, "cpu.stat")); err == nil {
+		for line := range strings.Lines(s) {
+			f := strings.Fields(line)
+			if len(f) != 2 {
+				continue
+			}
+			v, err := strconv.ParseUint(f[1], 10, 64)
+			if err != nil {
+				continue
+			}
+			switch f[0] {
+			case "usage_usec":
+				r.add("mira_cgroup_cpu_usage_seconds_total", "counter", "CPU time used by the container.",
+					formatFloat(float64(v)/1e6), "container", id)
+			case "throttled_usec":
+				r.add("mira_cgroup_cpu_throttled_seconds_total", "counter", "Time the container was CPU-throttled.",
+					formatFloat(float64(v)/1e6), "container", id)
 			}
 		}
 	}
-	for _, d := range []string{"rx", "tx"} {
-		for _, k := range []string{"bytes", "packets"} {
-			v, _ := readUint(filepath.Join(dir, d+"_"+k))
-			r.add("mira_host_if_"+d+"_"+k+"_total", "counter", "Interface "+d+" "+k+".", v, "if", c.Interface)
+	if s, err := readFile(filepath.Join(dir, "memory.current")); err == nil {
+		if v, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64); err == nil {
+			r.add("mira_cgroup_memory_bytes", "gauge", "Memory charged to the container.", formatUint(v), "container", id)
 		}
 	}
-	return nil
+	for _, res := range resources {
+		p, err := pressure(filepath.Join(dir, res+".pressure"))
+		if err != nil {
+			continue
+		}
+		for kind, v := range p {
+			r.add("mira_cgroup_pressure_seconds_total", "counter", "Time the container stalled on a resource (PSI).", v,
+				"container", id, "resource", res, "kind", kind)
+		}
+	}
 }

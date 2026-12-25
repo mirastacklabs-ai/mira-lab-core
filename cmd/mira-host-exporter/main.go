@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command mira-host-exporter serves the Prometheus metrics of one mira-host on :9102 (spec P5 §3).
+// Command mira-host-exporter serves the Prometheus metrics of the Linux host it sees under --proc and --sys on :9102.
 package main
 
 import (
@@ -13,18 +13,13 @@ import (
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/hostexporter"
 )
 
+var version = "dev" // set with -ldflags -X main.version=...
+
 func main() {
 	c := hostexporter.DefaultConfig()
-	if v := os.Getenv("MIRA_RDMA_NETDEV"); v != "" {
-		c.Interface = v
-	}
 	listen := flag.String("listen", ":9102", "address to serve /metrics on")
-	flag.StringVar(&c.Interface, "if", c.Interface, "data interface (default $MIRA_RDMA_NETDEV or eth1)")
-	flag.StringVar(&c.SocketPath, "rpd-socket", c.SocketPath, "mira-rpd control socket")
-	flag.StringVar(&c.RdmaPath, "rdma", c.RdmaPath, "rdma (iproute2) binary, fallback for RDMA counters")
-	flag.StringVar(&c.DcbPath, "mira-dcb", c.DcbPath, "mira-dcb binary")
-	flag.StringVar(&c.SysRoot, "sys-root", c.SysRoot, "sysfs root")
-	flag.StringVar(&c.RdmaDevFile, "rdma-dev-file", c.RdmaDevFile, "file naming this port's RDMA device")
+	flag.StringVar(&c.ProcRoot, "proc", c.ProcRoot, "root of the host's /proc")
+	flag.StringVar(&c.SysRoot, "sys", c.SysRoot, "root of the host's /sys")
 	flag.DurationVar(&c.Timeout, "timeout", c.Timeout, "per-source timeout (max 1s)")
 	flag.Parse()
 	srv := &http.Server{
@@ -33,6 +28,7 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      10 * time.Second,
 	}
+	fmt.Fprintf(os.Stderr, "mira-host-exporter %s listening on %s\n", version, *listen)
 	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, "mira-host-exporter:", err)
 		os.Exit(1)
