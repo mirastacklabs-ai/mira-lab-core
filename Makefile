@@ -14,6 +14,9 @@ ACTIONLINT_IMAGE ?= rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47e
 
 GO_TARGETS       := linux/amd64 linux/arm64 darwin/arm64
 GO_CMDS          := mira mira-host-exporter mira-mcp-it
+# Focused test runs: make go-test PKG=./internal/semver RUN='TestParse'.
+PKG              ?= ./...
+RUN              ?=
 
 UID_GID          := $(shell id -u):$(shell id -g)
 # Named volumes keep module/build caches between runs (/go is world-writable in the golang image).
@@ -39,8 +42,8 @@ lint-sh: ## Lint shell scripts with shellcheck (no-op if none)
 lint-actions: ## Lint GitHub workflows with actionlint
 	$(DOCKER) run --rm -v "$(CURDIR)":/w -w /w $(ACTIONLINT_IMAGE) -color
 
-go-test: ## Run Go tests
-	$(GO_RUN) $(GO_IMAGE) go test ./...
+go-test: ## Run Go tests (PKG=<pattern>, RUN=<regexp> to focus)
+	$(GO_RUN) $(GO_IMAGE) go test $(PKG) $(if $(RUN),-run '$(RUN)')
 
 go-lint: ## Run golangci-lint
 	$(DOCKER) run --rm --user $(UID_GID) -e HOME=/tmp -e GOPATH=/tmp/go -e GOCACHE=/tmp/gocache \
