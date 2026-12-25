@@ -78,26 +78,32 @@ mira_host_memory_bytes{field="SwapFree"} 0
 mira_host_memory_bytes{field="SwapTotal"} 0
 # HELP mira_host_net_receive_bytes_total Interface receive bytes.
 # TYPE mira_host_net_receive_bytes_total counter
+mira_host_net_receive_bytes_total{dev="br-0ed6f960ec2f"} 5315949
 mira_host_net_receive_bytes_total{dev="eth0"} 8501575946
 mira_host_net_receive_bytes_total{dev="lo"} 278863
 # HELP mira_host_net_receive_drops_total Interface receive drops.
 # TYPE mira_host_net_receive_drops_total counter
+mira_host_net_receive_drops_total{dev="br-0ed6f960ec2f"} 0
 mira_host_net_receive_drops_total{dev="eth0"} 2
 mira_host_net_receive_drops_total{dev="lo"} 0
 # HELP mira_host_net_receive_packets_total Interface receive packets.
 # TYPE mira_host_net_receive_packets_total counter
+mira_host_net_receive_packets_total{dev="br-0ed6f960ec2f"} 90168
 mira_host_net_receive_packets_total{dev="eth0"} 6189082
 mira_host_net_receive_packets_total{dev="lo"} 3153
 # HELP mira_host_net_transmit_bytes_total Interface transmit bytes.
 # TYPE mira_host_net_transmit_bytes_total counter
+mira_host_net_transmit_bytes_total{dev="br-0ed6f960ec2f"} 6680917
 mira_host_net_transmit_bytes_total{dev="eth0"} 58515935
 mira_host_net_transmit_bytes_total{dev="lo"} 278863
 # HELP mira_host_net_transmit_drops_total Interface transmit drops.
 # TYPE mira_host_net_transmit_drops_total counter
+mira_host_net_transmit_drops_total{dev="br-0ed6f960ec2f"} 0
 mira_host_net_transmit_drops_total{dev="eth0"} 1
 mira_host_net_transmit_drops_total{dev="lo"} 0
 # HELP mira_host_net_transmit_packets_total Interface transmit packets.
 # TYPE mira_host_net_transmit_packets_total counter
+mira_host_net_transmit_packets_total{dev="br-0ed6f960ec2f"} 87620
 mira_host_net_transmit_packets_total{dev="eth0"} 782347
 mira_host_net_transmit_packets_total{dev="lo"} 3153
 # HELP mira_host_pressure_seconds_total Time stalled on a resource (PSI).

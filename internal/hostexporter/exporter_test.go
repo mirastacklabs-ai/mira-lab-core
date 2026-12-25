@@ -205,3 +205,31 @@ func TestHandler(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectOversizedFile(t *testing.T) {
+	c := fixtureConfig()
+	c.ProcRoot = copyFixture(t, "proc")
+	// Valid at the start, so only the size can fail it.
+	big := "0.00 0.01 0.07 1/509 1\n" + strings.Repeat("x", maxReply)
+	if err := os.WriteFile(filepath.Join(c.ProcRoot, "loadavg"), []byte(big), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := collect(c)
+	if strings.Contains(out, "mira_host_load1") {
+		t.Error("series from a truncated file")
+	}
+	wantUp(t, out, "loadavg")
+}
+
+// veth pairs churn with every deploy; bridges, NICs and lo stay.
+func TestNetdevSkipsVeth(t *testing.T) {
+	out := collect(fixtureConfig())
+	if strings.Contains(out, `dev="veth`) {
+		t.Error("veth exported")
+	}
+	for _, d := range []string{"br-0ed6f960ec2f", "eth0", "lo"} {
+		if !strings.Contains(out, `dev="`+d+`"`) {
+			t.Errorf("%s missing", d)
+		}
+	}
+}

@@ -121,7 +121,10 @@ func readFile(path string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
-	b, err := io.ReadAll(io.LimitReader(f, maxReply))
+	b, err := io.ReadAll(io.LimitReader(f, maxReply+1))
+	if err == nil && len(b) > maxReply {
+		err = fmt.Errorf("%s: larger than %d bytes", path, maxReply)
+	}
 	return string(b), err
 }
 
@@ -344,6 +347,9 @@ func collectNetdev(_ context.Context, c Config, r *registry) error {
 			continue
 		}
 		dev = strings.TrimSpace(dev)
+		if strings.HasPrefix(dev, "veth") { // one per container, renamed on every deploy
+			continue
+		}
 		f := strings.Fields(rest)
 		if len(f) < 16 {
 			return fmt.Errorf("netdev %s: short line", dev)

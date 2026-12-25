@@ -6,6 +6,8 @@ name: release
 # Sigstore bundle), and a draft GitHub release is created. It is published only after the signature and checksums verify
 # (prerelease automatically for -rc/-alpha/-beta tags; only other tags become "latest").
 # Recovery from a failed run: delete the draft (or the release) on GitHub, keep the tag, and re-run the workflow.
+# If only the `image` job (mira-host-exporter on ghcr.io) fails, the release is already published: keep it and use
+# "Re-run failed jobs" only.
 # Dry run locally: `make release-snapshot`. Uses only the default GITHUB_TOKEN; no secrets needed.
 # Go: setup-go installs exactly the `toolchain` of go.mod and GOTOOLCHAIN=local keeps goreleaser on it; the snapshot
 # target pins the same version (GO_VERSION in the Makefile), so snapshot and release build alike.
@@ -128,6 +130,8 @@ jobs:
         id: version
         run: echo "semver=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Build and push
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -137,11 +141,7 @@ jobs:
           build-args: VERSION=${{ github.ref_name }}
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: |
-            ${{ env.IMAGE }}:${{ steps.version.outputs.semver }}
-            ${{ env.IMAGE }}:latest
-
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.semver }}
 
       - name: Sign by digest
         env:
@@ -157,3 +157,10 @@ jobs:
           echo "$out"
           grep -qE 'Platform: +linux/amd64$' <<<"$out"
           grep -qE 'Platform: +linux/arm64$' <<<"$out"
+
+      # Last, so `latest` only ever names a signed, verified, non-prerelease image.
+      - name: Tag latest
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"

@@ -66,7 +66,7 @@ go-build: ## Cross-compile mira, mira-host-exporter and mira-mcp-it (linux/amd64
 	  go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$(VERSION)" -o bin/$$c-$$os-$$arch ./cmd/$$c || exit 1; done; done
 
 host-exporter-image: ## Build the mira-host-exporter image (HOST_EXPORTER_IMAGE=<ref>, VERSION=<v>)
-	$(DOCKER) build -f cmd/mira-host-exporter/Dockerfile --build-arg VERSION=$(VERSION) -t $(HOST_EXPORTER_IMAGE) .
+	$(DOCKER) build -f cmd/mira-host-exporter/Dockerfile --build-arg VERSION=$(or $(VERSION),dev) -t $(HOST_EXPORTER_IMAGE) .
 
 spdx-check: ## Fail if a source file lacks an SPDX-License-Identifier header
 	@$(GO_RUN) $(GO_IMAGE) sh -c 'missing=$$(find . \( -name .git -o -name .superpowers -o -name testdata \) -prune -o -type f \

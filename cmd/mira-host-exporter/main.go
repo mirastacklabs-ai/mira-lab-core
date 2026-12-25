@@ -27,6 +27,7 @@ func main() {
 		Handler:           hostexporter.Handler(c),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	fmt.Fprintf(os.Stderr, "mira-host-exporter %s listening on %s\n", version, *listen)
 	if err := srv.ListenAndServe(); err != nil {
