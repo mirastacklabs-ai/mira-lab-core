@@ -1,0 +1,90 @@
+# mira-lab-core — Engineering Plan
+
+## 1. Purpose
+The shared platform behind every Mira course: the `mira` CLI, lab engine,
+lab panel, course tracker, MCP tutor, telemetry and lab VM profiles.
+It is extracted from clab-mira-rdma v1.1.1. Course repos hold content only.
+
+## 2. Origin (what moves from clab-mira-rdma)
+| From clab-mira-rdma | To mira-lab-core |
+|---|---|
+| `cli/cmd/mira`, `cli/cmd/mira-host-exporter`, `cli/cmd/mira-mcp-it` | `cmd/` |
+| `cli/internal/{lab,labspec,course,panel,mcp,runner,probe,doctor,telemetry,topodash,hostexporter}` | `internal/` |
+| `vm/colima` | `vm/` (profiles per course) |
+| Stays in clab-mira-rdma | `labs/`, `gui/grafana/dashboards`, `swd`, `rp`, `traffic`, `images`, `cli/cmd/mira-ibfab`, `internal/ibfab` |
+
+## 3. Required Core Changes (blockers for any second course)
+| ID | Change | Why (code evidence) |
+|---|---|---|
+| F1 | Load labs at runtime: embedded FS + `os.DirFS($MIRA_HOME/courses/<id>/labs)`; `mira course add/list/remove` | `labs/embed.go` compiles labs into the binary |
+| F2 | `course:` field in lab.yaml; namespaced id/alias (`compute/m1`); missing field = `rdma` | `Alias()` = module → `m1` collides across courses |
+| F3 | Progress and curriculum map scoped per course | `progress.json` keyed by lab id; `Map.Total` counts all labs |
+| F4 | Course manifest `course.yaml`: teacher instructions, `show` allowlist, VM profile, telemetry | `teacher/instructions.md` and `guard.go` allowlist are RDMA-only |
+| F5 | Pluggable telemetry: per-course exporters + dashboards; generic host exporter (CPU, mem, PSI, disk, net) | `topodash` and dashboards read `mira_port_*` from mira-swd |
+| F6 | Optional `faults:` in lab.yaml with params + seed persisted in `state.json` | No fault abstraction today; Resume replays on a fresh lab |
+| F7 | Panel: course switcher, per-course branding | Panel shows one curriculum |
+
+## 4. Course Manifest (new, F4)
+```yaml
+# course.yaml at the course repo root
+id: memory
+title: Linux Memory
+version: 0.1.0
+core: ">=0.2.0"              # mira-lab-core compatibility
+requires: [compute]          # advisory, like lab requires:
+vm:
+  profile: default           # or a named profile shipped by core
+  memory_gib: 6
+  swap_gib: 2
+  modules: []                # kernel modules the course needs
+teacher: teacher/instructions.md
+show_allowlist:              # read-only commands the tutor may run
+  - "ps"
+  - "cat /proc/*"
+  - "vmstat"
+  - "free"
+telemetry:
+  exporters: [host]          # host | swd | custom image
+  dashboards: dashboards/
+```
+
+## 5. Lab Format (unchanged from clab-mira-rdma)
+```
+labs/m<N>-<slug>/
+├── lab.yaml                       # id, module, title, summary, topology, requires,
+│                                  # telemetry, ready, tasks, checks (+hints), solution
+├── README.md                      # task sheet
+├── teacher.md                     # ## Learning goals / ## Concepts by task / ## Checks
+│                                  # ## Sim pitfalls / ## If stuck
+├── solution.md
+├── m<N>-<slug>.clab.yml
+└── m<N>-<slug>.clab.yml.annotations.json
+```
+Rules:
+- Folder names start with `m` and modules are `M<n>` (`course.moduleNum`).
+- Faults live in topology `exec:` until F6 ships.
+- Every check has hints. Every solution step is tagged with `task:` (needed by Resume).
+
+## 6. Integrity Model
+| Mode | Where | Trust |
+|---|---|---|
+| Practice | Local VM | Learner can read solutions and edit progress.json. For learning only |
+| Graded | Hosted runner (later) | Solutions and progress kept server-side. Only this mode is used for grades |
+
+## 7. Milestones
+| Milestone | Scope | Exit criteria |
+|---|---|---|
+| C0 | Extract core; clab-mira-rdma consumes it; Go module rename | RDMA `make smoke-all` green, no visible behaviour change |
+| C1 | F1 + F2 + F3 | RDMA + a test course installed side by side, separate maps and progress |
+| C2 | F4 + F5 | Tutor and dashboards work for a host-only course |
+| C3 | F7 | Panel switches courses |
+| C4 | F6 | Seeded faults survive reset/resume |
+| C5 | Hosted runner (graded mode) | Separate plan |
+
+## 8. Risks
+| Risk | Mitigation |
+|---|---|
+| Extraction breaks published RDMA v1.1.1 | C0 is a pure move; golden tests (topodash, telemetry) must stay byte-identical |
+| Progress schema change loses learner data | Bump `course.Version`; migrate v1 → v2 with lab ids mapped to `rdma/` |
+| Course/core version drift | `core:` constraint in course.yaml checked by `mira course add` and `mira doctor` |
+| Tutor allowlist widened unsafely | Allowlist entries validated: no shell metacharacters (same rules as `guard.go`), no write commands |
