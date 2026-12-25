@@ -298,7 +298,11 @@ func (e *Engine) DemoFix(ctx context.Context, task string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return e.runSteps(ctx, name, l.StepsForTasks([]string{task}))
+	out, err := e.runSteps(ctx, name, l.StepsForTasks([]string{task}))
+	if err != nil {
+		err = fmt.Errorf("task %s is marked as assisted; %w", task, err)
+	}
+	return out, err
 }
 
 // markAssisted opens the demonstration window of task and counts all its hints as revealed, in the active lab

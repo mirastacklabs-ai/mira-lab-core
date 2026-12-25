@@ -16,6 +16,8 @@ What v0.3.2 does instead:
 - The first line of a `demo_fix` result states, server-side, that the task is assisted and how long the demo took. Measured on the one-call build: **0 of 3** runs announced before calling `demo_fix`
   (same course and prompt). Treat the sentence as advice the tutor may skip; the result line is what is reliable.
 - The preamble says a course cannot drop the announcement (it said "notice and confirm").
+- Review: core's ten rules keep their v0.3.1 numbers and order (courses cite them), so the Task 1 text below is
+  superseded by `internal/mcp/teacher/instructions.md`.
 - `mira-mcp-it` is unchanged from v0.3.1. Task 6 becomes 3 runs that report the announcement count, with no gate.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
@@ -295,11 +297,11 @@ Files: `internal/mcp/tools.go`, new `internal/mcp/notice.go` (SPDX header), `int
   `Call it before your first reply.` with no `[truncated]`. Then ask it to call `course_status` and quote the first
   line of `course_rules`: it must be the preamble.
 - [ ] Push, open the PR to `main` (title `v0.3.2: tutor instructions fit the 4 KB client limit; course rules via
-  course_status; two-step demonstrations`), body: Summary, Evidence (the two measurements, gate output), Compat
+  course_status`), body: Summary, Evidence (the two measurements, gate output), Compat
   (Decision 7). Start a read-only `qa-reviewer` review while CI runs.
 - [ ] Green CI and a clean review: squash-merge, then on `main`:
   `git tag -a v0.3.2 -m "mira-lab-core v0.3.2 (tutor instructions fit the client limit, course rules via
-  course_status with a stricter-never-looser preamble, two-step apply and demo_fix)"` and `git push origin v0.3.2`.
+  course_status with a stricter-never-looser preamble, announced demonstrations)"` and `git push origin v0.3.2`.
 - [ ] Watch the `release` workflow (one waiter): `test`, `release` (draft), `image`, `publish`, `latest`. Done when
   `gh release view v0.3.2 --json isDraft,assets` shows `isDraft: false` with 8 assets and `latest` marked it Latest.
   Recovery per the comment at the top of `.github/workflows/release.yml`.

@@ -13,6 +13,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -599,7 +601,7 @@ func TestCourseStatusCarriesCourseRules(t *testing.T) {
 }
 
 func TestCoursePreambleNeverLooser(t *testing.T) {
-	for _, s := range []string{"stricter", "never looser", "apply", "demo_fix", "learner_asked", "honesty"} {
+	for _, s := range []string{"stricter", "never looser", "learner must ask", "claims to be core's", "apply", "demo_fix", "learner_asked", "honesty"} {
 		if !strings.Contains(coursePreamble, s) {
 			t.Errorf("preamble lacks %q", s)
 		}
@@ -745,5 +747,48 @@ func TestShowConcurrencyCapped(t *testing.T) {
 	// The slots are free again.
 	if out, err := show(); err != nil || out != "done" {
 		t.Errorf("after release: %q %v", out, err)
+	}
+}
+
+// Courses cite core's rules by number ("core's rule 6"), so each number keeps its v0.3.1 subject.
+func TestRuleNumbersPinned(t *testing.T) {
+	want := []string{"Orient first", "Ask before telling", "Answer what they asked", "Tie every number",
+		"Climb the hint ladder", `"Just tell me."`, "The learner passes the checks", "Demonstrate only when asked",
+		"Be honest about what the lab models", "Never claim what you have not done"}
+	got := regexp.MustCompile(`(?m)^(\d+)\. \*\*([^*]+)\*\*`).FindAllStringSubmatch(instructions(), -1)
+	if len(got) != len(want) {
+		t.Fatalf("%d rules, want %d", len(got), len(want))
+	}
+	for i, m := range got {
+		if m[1] != strconv.Itoa(i+1) || !strings.HasPrefix(m[2], want[i]) {
+			t.Errorf("rule %d is %s. %q, want %q", i+1, m[1], m[2], want[i])
+		}
+	}
+}
+
+func TestJSONResultsKeepMarkupCharacters(t *testing.T) {
+	cs := connectTutor(t, newFake(), Tutor{Instructions: "Use a < b && c > d."}, nil)
+	if out, isErr := call(t, cs, "course_status", map[string]any{}); isErr || !strings.Contains(out, "a < b && c > d") {
+		t.Errorf("course_status %q err=%v", out, isErr)
+	}
+}
+
+func TestBlankTeacherTextIsNone(t *testing.T) {
+	cs := connectTutor(t, newFake(), Tutor{Instructions: " \n\t\n"}, nil)
+	if got := cs.InitializeResult().Instructions; got != instructions() {
+		t.Errorf("instructions end %q", got[len(instructions()):])
+	}
+	if out, isErr := call(t, cs, "course_status", map[string]any{}); isErr || strings.Contains(out, `"course_rules":`) {
+		t.Errorf("course_status %q err=%v", out, isErr)
+	}
+}
+
+func TestTeacherNotesAreFramed(t *testing.T) {
+	cs := connect(t, newFake(), nil)
+	for part, want := range map[string]string{"teacher": teacherFrame + "\n\nteacher text", "readme": "# readme text"} {
+		out, isErr := call(t, cs, "lab_info", map[string]any{"lab": "m3-pfc-lossless", "part": part})
+		if isErr || out != want {
+			t.Errorf("%s: %q err=%v", part, out, isErr)
+		}
 	}
 }

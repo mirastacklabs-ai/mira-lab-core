@@ -19,7 +19,8 @@ import (
 // ErrDemoNotAsked is the tool error of demo_fix without learner_asked.
 const errDemoNotAsked = "demonstrations run only when the learner asks; ask them first"
 
-const announceFirst = "Before calling, tell the learner what changes, that the task counts as assisted, and how long it runs."
+const announceFirst = "Before calling, tell the learner as text in your reply what changes, how long it runs and which " +
+	"tasks count as assisted (for apply: `task` and the current task)."
 
 type noInput struct{}
 
@@ -92,11 +93,14 @@ func text(s string) *mcp.CallToolResult {
 }
 
 func jsonText(v any) (*mcp.CallToolResult, any, error) {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // course text is read by a model, not a browser
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
 		return nil, nil, err
 	}
-	return text(string(b)), nil, nil
+	return text(strings.TrimSuffix(b.String(), "\n")), nil, nil
 }
 
 // fail maps backend errors to tool errors; a lock timeout becomes the "busy" error.
@@ -198,7 +202,7 @@ func (t *tutor) addTools(s *mcp.Server) {
 		Description: "A lab's README, its tasks and checks, the teacher notes, or its real-vs-modelled section. " +
 			"Works for any lab, running or not."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in labInfoInput) (*mcp.CallToolResult, any, error) {
-			out, err := b.LabInfo(in.Lab, in.Part)
+			out, err := t.labInfo(in.Lab, in.Part)
 			return opResult(out, err)
 		})
 
@@ -322,6 +326,15 @@ func (t *tutor) addTools(s *mcp.Server) {
 			out, err := b.Stop(withProgress(ctx, req))
 			return opResult(out, err)
 		})
+}
+
+// labInfo is Backend.LabInfo with core's frame on the course-written teacher notes (tool and resource alike).
+func (t *tutor) labInfo(id, part string) (string, error) {
+	out, err := t.b.LabInfo(id, part)
+	if err == nil && part == "teacher" {
+		out = teacherFrame + "\n\n" + out
+	}
+	return out, err
 }
 
 // checkNode proves node is part of the active lab's topology.

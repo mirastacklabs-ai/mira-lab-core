@@ -41,7 +41,7 @@ func (t *tutor) addResources(s *mcp.Server) {
 				if m == nil {
 					return nil, mcp.ResourceNotFoundError(req.Params.URI)
 				}
-				out, err := t.b.LabInfo(m[1], m[2])
+				out, err := t.labInfo(m[1], m[2])
 				if err != nil {
 					return nil, err
 				}
