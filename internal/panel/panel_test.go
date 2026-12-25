@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/course"
@@ -32,7 +33,11 @@ type fake struct {
 	resumed    []string
 	resumeErr  error
 	courseErr  error
+	noTopology bool
+	dashboard  string
 }
+
+func (f *fake) Dashboard() (bool, string) { return !f.noTopology, f.dashboard }
 
 func (f *fake) Course() (*course.Map, error) {
 	if f.courseErr != nil {
@@ -448,6 +453,59 @@ func TestLearnerErrorsAreShown(t *testing.T) {
 		code, body, _ := do(t, "GET", ts.URL+path, nil)
 		if code != http.StatusConflict || !strings.Contains(body, "restart mira panel") {
 			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+}
+
+// /api/status says which dashboard the panel can frame: a host-only course has no topology dashboard.
+func TestStatusNamesTheDashboard(t *testing.T) {
+	for _, c := range []struct {
+		f    *fake
+		want []string
+	}{
+		{&fake{}, []string{`"topology_dashboard":true`, `"lab":"m9"`}},
+		{&fake{noTopology: true, dashboard: "cpu-overview"}, []string{`"topology_dashboard":false`, `"dashboard":"cpu-overview"`}},
+	} {
+		ts, _ := start(t, c.f)
+		_, body, _ := do(t, "GET", ts.URL+"/api/status", nil)
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("status lacks %s: %s", w, body)
+			}
+		}
+	}
+	ts, _ := start(t, &fake{})
+	_, js, _ := do(t, "GET", ts.URL+"/panel.js", nil)
+	for _, w := range []string{"d.topology_dashboard", "d.dashboard", "/dashboards?kiosk"} {
+		if !strings.Contains(js, w) {
+			t.Errorf("panel.js lacks %q", w)
+		}
+	}
+}
+
+func TestEngineBackendDashboard(t *testing.T) {
+	dash := fstest.MapFS{
+		"b.json":      {Data: []byte(`{"uid":"second"}`)},
+		"a.json":      {Data: []byte(`{"uid":"cpu-overview"}`)},
+		"notes.txt":   {Data: []byte("x")},
+		"z/deep.json": {Data: []byte(`{"uid":"deep"}`)},
+	}
+	bad := fstest.MapFS{"a.json": {Data: []byte(`{"uid":"../x?y"}`)}, "b.json": {Data: []byte(`{}`)}}
+	for _, c := range []struct {
+		name     string
+		tel      lab.TelemetryConfig
+		topology bool
+		uid      string
+	}{
+		{"legacy", lab.TelemetryConfig{Dashboards: dash}, true, ""},
+		{"swd", lab.TelemetryConfig{Exporters: []string{"host", "swd"}, Dashboards: dash}, true, ""},
+		{"host", lab.TelemetryConfig{Exporters: []string{"host"}, Dashboards: dash}, false, "cpu-overview"},
+		{"no dashboards", lab.TelemetryConfig{Exporters: []string{"host"}}, false, ""},
+		{"unusable uid", lab.TelemetryConfig{Exporters: []string{"host"}, Dashboards: bad}, false, ""},
+	} {
+		topology, uid := EngineBackend{E: &lab.Engine{Telemetry: c.tel}}.Dashboard()
+		if topology != c.topology || uid != c.uid {
+			t.Errorf("%s: %v %q, want %v %q", c.name, topology, uid, c.topology, c.uid)
 		}
 	}
 }

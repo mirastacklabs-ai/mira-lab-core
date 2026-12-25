@@ -132,7 +132,7 @@ func newCourse(o Options, st streams, tty bool) *cobra.Command {
 		return engineBackend{e, cat, c}, name, nil
 	}
 	return newCourseWith(st, newCourseManage(o, st), backend, func(root *cobra.Command) {
-		root.PersistentFlags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)")
+		root.PersistentFlags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira)")
 		root.PersistentFlags().BoolVar(&noColor, "no-color", false, "disable colored output")
 	})
 }

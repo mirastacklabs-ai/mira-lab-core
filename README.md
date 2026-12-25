@@ -4,19 +4,19 @@ The engine for new Mira courses, compute first: the `mira` CLI, lab engine, lab 
 telemetry and helper binaries. Course repositories hold the content (labs, dashboards, images). Learners add a course
 to the released `mira` at run time, or a course builds its own binary with the course embedded.
 
-**Status: C1, v0.2.0 (tagged when C1 merges): courses are installed and run side by side.** Copied from
-[clab-mira-rdma](https://github.com/mirastacklabs-ai/clab-mira-rdma)@`5a4552a`, which keeps its own engine. Tutor,
-telemetry and VM defaults are still those of the RDMA course (see the ledger below). Design and milestones are in
-[concept.md](concept.md), implementation plans in [docs/plans/](docs/plans/).
+**Status: C2, v0.3.0 (tagged when C2 merges): a content-only course brings its own tutor text, `show` allowlist,
+dashboards and VM needs.** Courses that run on v0.2.0 run unchanged. Copied from
+[clab-mira-rdma](https://github.com/mirastacklabs-ai/clab-mira-rdma)@`5a4552a`, which keeps its own engine. Design and
+milestones are in [concept.md](concept.md), implementation plans in [docs/plans/](docs/plans/).
 
 ## Install
 
 Releases carry `mira` for `linux/amd64`, `linux/arm64` and `darwin/arm64`, `checksums.txt`, SPDX SBOMs and a cosign
-keyless signature of the checksums. The first release is v0.2.0 (tagged when C1 merges). Docker is required; on macOS the labs run in the `colima-mira` VM.
-The lab VM setup ships with C2; until then use a Colima profile named `mira` (docker context `colima-mira`).
+keyless signature of the checksums. Docker is required. On macOS the labs run in a Colima VM: `mira vm up` creates
+core's own (`mira-lab`, see [vm/colima](vm/colima/README.md)); without it `mira` uses the `colima-mira` context.
 
 ```sh
-v=0.2.0 os=darwin arch=arm64
+v=0.3.0 os=darwin arch=arm64
 base=https://github.com/mirastacklabs-ai/mira-lab-core/releases/download/v$v
 curl -fLO "$base/mira_${v}_${os}_${arch}.tar.gz"
 curl -fLO "$base/checksums.txt"
@@ -49,6 +49,69 @@ the version of core.
 `mira lab panel` and `mira mcp` serve one course, chosen when they start: the active lab's, else (`mcp --course`) the
 named one, else the current one. They ask to be restarted when that stops fitting, also when they started without a
 course and one is now available. All commands and variables are listed in [docs/reference/](docs/reference/).
+
+## Writing a course
+
+A course is content only: `course.yaml`, `labs/`, `teacher/`, `dashboards/`, `LICENSE` and `README.md`. It needs no
+Go, no Dockerfile and no change to core. Check it with the released `mira`, also in CI: `mira course check .`
+
+```yaml
+# course.yaml
+id: compute
+title: Linux Compute
+version: 0.2.0
+core: ">=0.3.0"
+requires: []
+teacher: teacher/instructions.md
+show_allowlist: ["ps", "pstree", "top -b -n1", "cat /proc/*", "uptime", "pidstat", "mpstat"]
+vm: {profile: default}
+telemetry: {exporters: [host], dashboards: dashboards/}
+```
+
+The last four keys are optional. Each is validated when present; absent means the v0.2.0 behaviour. Unknown keys are
+ignored. Paths are relative, stay inside the course and are not symlinks. A course that must also run on v0.2.0
+declares `core: ">=0.2.0"` and leaves all four out.
+
+| Key | Meaning |
+|---|---|
+| `teacher` | Domain notes for the tutor: UTF-8 Markdown, at most 64 KiB. Core supplies the teaching method. |
+| `show_allowlist` | What the tutor's `show` tool may run, see below. At most 64 entries of 256 bytes. |
+| `vm` | `profile: default`, `memory_gib` (2 to 64), `swap_gib` (0 to 16), `modules` (kernel modules). |
+| `telemetry.exporters` | `host` (the generic host exporter below), `swd` (the image-name targets and Topology dashboard of v0.2.0), or both. Required when `telemetry` is given. |
+| `telemetry.dashboards` | A directory of Grafana dashboards: at most 64 `*.json` files of 1 MiB each. |
+
+`show_allowlist` can only narrow what core's registry admits
+([registry.go](internal/allowlist/registry.go)): `ps`, `pstree`, `top -b` with `-n1` to `-n3`, `uptime`, `free`,
+`mpstat`, `pidstat`, `vmstat`, `iostat`, `cat` (listed `/proc` and cgroup v2 files, `/root/results/<file>`) and `ls`
+(results only). A name alone admits all the registry admits for that command. With more words the entry is exactly
+that line; a final `...` admits any further arguments the registry allows; `cat /proc/*` is one or more `/proc` or
+cgroup files. `show` runs without a shell, so there are no pipes, redirects or globs. `cat /root/results/<file>` is
+always admitted.
+
+Labs that use telemetry must not set `telemetry: false`. Nodes that run `perf` are `privileged`. A topology with a
+`host` exporter must not set `ports` or `binds` in `topology.defaults` or `kinds.linux`.
+
+Dashboards query the datasource uid `mira-vm`.
+
+### Host metrics
+
+With `exporters: [host]` one sidecar reads the VM's `/proc` and cgroup v2 tree, so it sees every lab node; course
+images need nothing. `container` is the first 12 hex digits of the container id.
+
+| Family | Labels |
+|---|---|
+| `mira_host_cpu_seconds_total` | `cpu`, `mode` |
+| `mira_host_context_switches_total`, `mira_host_forks_total` | |
+| `mira_host_procs_running`, `mira_host_procs_blocked` | |
+| `mira_host_load1`, `mira_host_load5`, `mira_host_load15` | |
+| `mira_host_memory_bytes` | `field` (MemTotal, MemFree, MemAvailable, Buffers, Cached, SwapTotal, SwapFree, Dirty) |
+| `mira_host_pressure_seconds_total` | `resource` (cpu, memory, io), `kind` (some, full) |
+| `mira_host_disk_read_bytes_total`, `mira_host_disk_written_bytes_total`, `mira_host_disk_io_seconds_total` | `device` |
+| `mira_host_net_{receive,transmit}_{bytes,packets,drops}_total` | `dev` (`veth*` left out) |
+| `mira_cgroup_cpu_usage_seconds_total`, `mira_cgroup_cpu_throttled_seconds_total` | `container` |
+| `mira_cgroup_memory_bytes` | `container` |
+| `mira_cgroup_pressure_seconds_total` | `container`, `resource`, `kind` |
+| `mira_host_source_up` | `source` (0 = that source could not be read) |
 
 ## Home layout
 
@@ -107,9 +170,13 @@ environment variable of the same name overrides one, and `{version}` is the buil
 Installed courses pin their image refs in their topology files. A course binary must ship third-party notices (see
 `third-party-notices` in the [Makefile](Makefile)).
 
-Two helper binaries live in `cmd/`: `mira-host-exporter` and `mira-mcp-it`. A course builds them from the pinned core
-version with `tool` directives in its `go.mod`. They are not released. `cmd/mira`, the engine with no embedded course,
-is.
+Two helper binaries live in `cmd/`: `mira-host-exporter` and `mira-mcp-it`. Releases carry neither as a file.
+`mira-host-exporter` is the generic host exporter above, released as the multi-arch image
+`ghcr.io/mirastacklabs-ai/mira-host-exporter`. `cmd/mira`, the engine with no embedded course, is released.
+
+**Breaking in v0.3.0:** `mira-host-exporter` no longer exports RDMA counters and no longer takes `--if`,
+`--rpd-socket`, `--rdma`, `--mira-dcb`, `--sys-root` or `--rdma-dev-file` (nor reads `MIRA_RDMA_NETDEV`). A course
+that passes those flags must keep its own copy of the exporter.
 
 ## Development
 
@@ -129,16 +196,15 @@ headers.
 
 C0 copied these unchanged. Each becomes pluggable in the milestone shown ([concept.md](concept.md) sections 3 and 7).
 
-| RDMA default in core | Owning milestone |
+| RDMA default in core | Status |
 |---|---|
-| Topology dashboards (`topodash`), telemetry scrape of `swd`, host exporter RDMA counters | C2 / F5 |
-| Port speed, DCQCN and Grafana port variables; the `colima-mira` default context | C2 / F4 (VM profiles) |
-| `vm/colima` lab VM setup (not copied yet); kernel module checks in `doctor` | C2 / F4 |
+| Topology dashboard (`topodash`), telemetry scrape of `swd` | Only with `exporters: [swd]` or a course without `telemetry` (C2) |
+| Port speed and DCQCN variables | Matter only under `exporters: [swd]` |
 | Panel branding | C3 / F7 |
 
-C1 retired the rest: the RDMA image names and release line, the rxe/siw/AF_XDP/eBPF `doctor` checks, "RDMA" in the
-command help, lab ids and progress keys shared between courses, the home shared with clab-mira-rdma, and the missing
-`env.md`.
+C2 retired the RDMA tutor text, `show` patterns, server title, host exporter and lab VM defaults. C1 retired the RDMA
+image names and release line, the rxe/siw/AF_XDP/eBPF `doctor` checks, "RDMA" in the command help, lab ids and
+progress keys shared between courses, the home shared with clab-mira-rdma, and the missing `env.md`.
 
 ## License
 

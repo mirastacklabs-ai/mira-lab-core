@@ -78,8 +78,8 @@ docs-ref: ## Regenerate docs/reference/ (cli.md, env.md)
 	$(GO_RUN) $(GO_IMAGE) go run ./cmd/mira gen-docs /w/docs/reference
 
 docs-ref-check: docs-ref ## Fail if docs/reference/ is not up to date
-	git diff --exit-code docs/reference
-	test -z "$$(git status --porcelain docs/reference)"
+	git diff --exit-code -- docs/reference
+	test -z "$$(git ls-files --others --exclude-standard -- docs/reference)"
 
 third-party-notices: ## Regenerate THIRD_PARTY_NOTICES (licenses of mira's Go dependencies, pinned go-licenses)
 	$(GO_RUN) -e CGO_ENABLED=0 $(GO_IMAGE) sh -ec 'go run $(GO_LICENSES) save ./cmd/mira --save_path=/tmp/lic \
@@ -93,8 +93,8 @@ third-party-notices: ## Regenerate THIRD_PARTY_NOTICES (licenses of mira's Go de
 	  echo "================================================================"; cat "$$(go env GOROOT)/LICENSE"; } > /w/THIRD_PARTY_NOTICES'
 
 notices-check: third-party-notices ## Fail if THIRD_PARTY_NOTICES is not up to date
-	git diff --exit-code THIRD_PARTY_NOTICES
-	test -z "$$(git status --porcelain THIRD_PARTY_NOTICES)"
+	git diff --exit-code -- THIRD_PARTY_NOTICES
+	test -z "$$(git ls-files --others --exclude-standard -- THIRD_PARTY_NOTICES)"
 
 release-snapshot: ## Dry-run the mira release into dist/, which must not exist (no signing, no publishing)
 	$(DOCKER) run --rm --user $(UID_GID) -e HOME=/tmp -e GOPATH=/go -e GOCACHE=/go/cache -e GOFLAGS=-buildvcs=false \

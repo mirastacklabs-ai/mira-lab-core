@@ -27,7 +27,7 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 	var dockerContext string
 	var noColor bool
 	root := &cobra.Command{Use: "lab", Short: "Start, check and stop course labs"}
-	root.PersistentFlags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)")
+	root.PersistentFlags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira)")
 	root.PersistentFlags().BoolVar(&noColor, "no-color", false, "disable colored output")
 
 	// engine is built per command run so flags and the environment are read late.

@@ -71,17 +71,25 @@ function render(d) {
   }
   const top = $("topology");
   if (d.telemetry && d.grafana_url) {
-    if (frameURL !== d.grafana_url) {
-      frameURL = d.grafana_url;
+    // A course without the swd exporter has no topology dashboard: frame its own first one, else Grafana's list.
+    let path = "/d/mira-topology?kiosk&refresh=2s";
+    let title = "Topology dashboard";
+    if (!d.topology_dashboard) {
+      path = d.dashboard ? "/d/" + encodeURIComponent(d.dashboard) + "?kiosk&refresh=2s" : "/dashboards?kiosk";
+      title = d.dashboard ? "Course dashboard" : "Grafana dashboards";
+    }
+    const src = d.grafana_url.replace(/\/+$/, "") + path;
+    if (frameURL !== src) {
+      frameURL = src;
       top.replaceChildren();
       const f = el("iframe");
-      f.title = "Topology dashboard";
-      f.src = d.grafana_url.replace(/\/+$/, "") + "/d/mira-topology?kiosk&refresh=2s";
+      f.title = title;
+      f.src = src;
       top.append(f);
     }
   } else {
     frameURL = "";
-    top.replaceChildren(el("div", "note", "Telemetry is off for this lab. Start it with telemetry (the default of `mira lab start <lab>`, without --no-telemetry) to see the live topology here."));
+    top.replaceChildren(el("div", "note", "Telemetry is off for this lab. Start it with telemetry (the default of `mira lab start <lab>`, without --no-telemetry) to see the live dashboards here."));
   }
 }
 

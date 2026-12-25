@@ -4,7 +4,7 @@
 # `mira` command reference
 
 `mira` is the learner CLI that runs on your machine. Commands that talk to Docker use the context given by
-`--context` or `MIRA_DOCKER_CONTEXT` (default `colima-mira` on macOS). See [Environment variables](env.md).
+`--context` or `MIRA_DOCKER_CONTEXT` (default on macOS: `colima-mira-lab` if that context exists, else `colima-mira`). See [Environment variables](env.md).
 
 ## `mira`
 
@@ -22,7 +22,7 @@ Flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--course` | course to act on (default: the current one) |
 | `--json` | emit JSON |
 | `--no-color` | disable colored output |
@@ -39,7 +39,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira course check`
@@ -54,7 +54,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira course export`
@@ -77,7 +77,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira course forget`
@@ -99,7 +99,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira course list`
@@ -120,7 +120,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira course redo`
@@ -141,7 +141,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira course remove`
@@ -163,7 +163,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira course resume`
@@ -185,7 +185,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira course use`
@@ -200,7 +200,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 ### `mira doctor`
@@ -226,7 +226,7 @@ Flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira lab check`
@@ -248,7 +248,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira lab hint`
@@ -269,7 +269,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira lab list`
@@ -292,7 +292,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira lab panel`
@@ -314,7 +314,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira lab reset`
@@ -329,7 +329,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira lab solution`
@@ -351,7 +351,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira lab start`
@@ -373,7 +373,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira lab status`
@@ -394,7 +394,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 #### `mira lab stop`
@@ -415,7 +415,7 @@ Inherited flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--no-color` | disable colored output |
 
 ### `mira mcp`
@@ -430,7 +430,7 @@ Flags:
 
 | Flag | Meaning |
 |---|---|
-| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS) |
+| `--context` | docker context (default: $MIRA_DOCKER_CONTEXT; on macOS colima-mira-lab if it exists, else colima-mira) |
 | `--course` | course to serve when no lab is active (default: the current one) |
 
 ### `mira version`
@@ -440,3 +440,59 @@ Print the mira version
 ```text
 mira version
 ```
+
+### `mira vm`
+
+Create and stop the Colima VM the labs run in (macOS)
+
+Flags:
+
+| Flag | Meaning |
+|---|---|
+| `--arch` | aarch64 or x86_64 (default: $MIRA_ARCH, else aarch64) |
+| `--dry-run` | print the plan and the commands, change nothing |
+
+#### `mira vm down`
+
+Stop the lab VM
+
+```text
+mira vm down
+```
+
+Inherited flags:
+
+| Flag | Meaning |
+|---|---|
+| `--arch` | aarch64 or x86_64 (default: $MIRA_ARCH, else aarch64) |
+| `--dry-run` | print the plan and the commands, change nothing |
+
+#### `mira vm status`
+
+Show the lab VM
+
+```text
+mira vm status
+```
+
+Inherited flags:
+
+| Flag | Meaning |
+|---|---|
+| `--arch` | aarch64 or x86_64 (default: $MIRA_ARCH, else aarch64) |
+| `--dry-run` | print the plan and the commands, change nothing |
+
+#### `mira vm up`
+
+Create or start the lab VM with what the installed courses need
+
+```text
+mira vm up
+```
+
+Inherited flags:
+
+| Flag | Meaning |
+|---|---|
+| `--arch` | aarch64 or x86_64 (default: $MIRA_ARCH, else aarch64) |
+| `--dry-run` | print the plan and the commands, change nothing |
