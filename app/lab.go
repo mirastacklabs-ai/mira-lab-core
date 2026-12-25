@@ -26,7 +26,7 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 	out := st.out
 	var dockerContext string
 	var noColor bool
-	root := &cobra.Command{Use: "lab", Short: "Start, check and stop the RDMA labs"}
+	root := &cobra.Command{Use: "lab", Short: "Start, check and stop course labs"}
 	root.PersistentFlags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)")
 	root.PersistentFlags().BoolVar(&noColor, "no-color", false, "disable colored output")
 
@@ -142,17 +142,23 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 	var noOpen bool
 	panelCmd := &cobra.Command{Use: "panel", Short: "Serve the local lab panel (tasks, checks, hints, live topology)", Args: cobra.NoArgs,
 		Long: "Serve the local lab panel on 127.0.0.1 (the Course view works without an active lab). It is meant for a single-user machine: any local user can reach the port.",
-		RunE: run(func(ctx context.Context, e *lab.Engine) error {
+		RunE: func(*cobra.Command, []string) error {
 			if port < 1024 || port > 65535 {
 				return fmt.Errorf("--port %d: use a port between 1024 and 65535", port)
 			}
-			return panel.Serve(ctx, panel.EngineBackend{E: e}, port, func(url string) {
-				_, _ = fmt.Fprintf(out, "Lab panel on %s (127.0.0.1 only; Ctrl-C to stop)\n", url)
-				if !noOpen {
-					panel.OpenBrowser(url)
-				}
+			backend, err := panelBackend(o, st, dockerContext, tty && !noColor)
+			if err != nil {
+				return err
+			}
+			return signals(func(ctx context.Context) error {
+				return panel.Serve(ctx, backend, port, func(url string) {
+					_, _ = fmt.Fprintf(out, "Lab panel on %s (127.0.0.1 only; Ctrl-C to stop)\n", url)
+					if !noOpen {
+						panel.OpenBrowser(url)
+					}
+				})
 			})
-		})}
+		}}
 	panelCmd.Flags().IntVar(&port, "port", 13100, "port on 127.0.0.1")
 	panelCmd.Flags().BoolVar(&noOpen, "no-open", false, "do not open the browser")
 

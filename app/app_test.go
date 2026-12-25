@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/panel"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/runner"
 )
 
@@ -81,28 +82,77 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+// mcpSession runs `mira mcp args...` and returns a function that sends one request frame and returns the reply line.
+func mcpSession(t *testing.T, o Options, args ...string) func(frame string) []byte {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	root := newRoot(o, stubProbe{"linux"}, testStreams(outW), false)
+	root.SetIn(inR)
+	root.SetArgs(append([]string{"mcp"}, args...))
+	done := make(chan error, 1)
+	go func() { err := root.Execute(); _ = inR.Close(); _ = outW.Close(); done <- err }()
+	r := bufio.NewReader(outR)
+	t.Cleanup(func() {
+		_ = inW.Close()
+		go func() { _, _ = io.Copy(io.Discard, outR) }()
+		if err := <-done; err != nil {
+			t.Errorf("mcp exited with %v", err)
+		}
+	})
+	send := func(frame string) []byte {
+		t.Helper()
+		if _, err := io.WriteString(inW, frame+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(frame, `"id":`) {
+			return nil // a notification has no reply
+		}
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("no response: %v", err)
+		}
+		return line
+	}
+	return send
+}
+
+const mcpInit = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+
+// readCourse reads the course map resource.
+func readCourse(t *testing.T, send func(string) []byte) (string, string) {
+	t.Helper()
+	line := send(`{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"mira://course"}}`)
+	var resp struct {
+		Result struct {
+			Contents []struct{ Text string }
+		}
+		Error *struct{ Message string }
+	}
+	if err := json.Unmarshal(line, &resp); err != nil {
+		t.Fatalf("bad frame %q: %v", line, err)
+	}
+	if resp.Error != nil {
+		return "", resp.Error.Message
+	}
+	return resp.Result.Contents[0].Text, ""
+}
+
+func startMCP(t *testing.T, o Options, args ...string) func(string) []byte {
+	t.Helper()
+	send := mcpSession(t, o, args...)
+	send(mcpInit)
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	return send
+}
+
 func TestMCPCommandServesInitialize(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("MIRA_LAB_HOME", home+"/mira")
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
 	o := testOptions()
 	o.Build.Version = "v9.9.9"
-	root := newRoot(o, stubProbe{"linux"}, testStreams(outW), false)
-	root.SetIn(inR)
-	root.SetArgs([]string{"mcp"})
-	done := make(chan error, 1)
-	go func() { err := root.Execute(); _ = inR.Close(); _ = outW.Close(); done <- err }()
-
-	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n"
-	if _, err := io.WriteString(inW, init); err != nil {
-		t.Fatal(err)
-	}
-	line, err := bufio.NewReader(outR).ReadBytes('\n')
-	if err != nil {
-		t.Fatalf("no response: %v", err)
-	}
+	line := mcpSession(t, o)(mcpInit)
 	var resp struct {
 		Result struct {
 			ServerInfo   struct{ Name, Version string } `json:"serverInfo"`
@@ -118,10 +168,106 @@ func TestMCPCommandServesInitialize(t *testing.T) {
 	if resp.Result.ServerInfo.Version != "v9.9.9" {
 		t.Errorf("serverInfo.version = %q, want v9.9.9", resp.Result.ServerInfo.Version)
 	}
-	_ = inW.Close()
-	go func() { _, _ = io.Copy(io.Discard, outR) }()
-	if err := <-done; err != nil {
-		t.Errorf("mcp exited with %v", err)
+}
+
+func setCurrent(t *testing.T, home, id string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(home, "current"), []byte(id+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMCPBindsActiveCourse(t *testing.T) {
+	home := installCopy(t, "alpha", "beta")
+	setCurrent(t, home, "alpha")
+	writeActive(t, home, "ctx1", "beta", "m1-hello")
+	m, errMsg := readCourse(t, startMCP(t, Options{}, "--context", "ctx1"))
+	if !strings.Contains(m, `"course": "beta"`) || !strings.Contains(m, `"total": 2`) {
+		t.Errorf("map %q %q", m, errMsg)
+	}
+}
+
+func TestMCPCourseFlag(t *testing.T) {
+	home := installCopy(t, "alpha", "beta")
+	setCurrent(t, home, "alpha")
+	send := startMCP(t, Options{}, "--context", "ctx1", "--course", "beta")
+	if m, errMsg := readCourse(t, send); !strings.Contains(m, `"course": "beta"`) {
+		t.Errorf("map %q %q", m, errMsg)
+	}
+	// Another course's lab becomes active: refuse rather than serve this course's definitions.
+	writeActive(t, home, "ctx1", "alpha", "m1-hello")
+	if m, errMsg := readCourse(t, send); !strings.Contains(errMsg, "restart mira mcp") {
+		t.Errorf("map %q err %q", m, errMsg)
+	}
+}
+
+func TestMCPNoCourseIsEmpty(t *testing.T) {
+	installCopy(t)
+	if m, errMsg := readCourse(t, startMCP(t, Options{}, "--context", "ctx1")); !strings.Contains(m, `"total": 0`) {
+		t.Errorf("map %q %q", m, errMsg)
+	}
+}
+
+func panelFor(t *testing.T, o Options) panel.Backend {
+	t.Helper()
+	b, err := panelBackend(o, testStreams(io.Discard), "ctx1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestPanelCourseIsCurrent(t *testing.T) {
+	home := installCopy(t, "alpha", "beta")
+	setCurrent(t, home, "alpha")
+	m, err := panelFor(t, Options{}).Course()
+	if err != nil || m.Course != "alpha" || m.Title != "Alpha Test Course" || m.Total != 1 {
+		t.Errorf("map %+v err %v", m, err)
+	}
+}
+
+func TestPanelRefusesOtherAndStaleCourse(t *testing.T) {
+	home := installCopy(t, "alpha", "beta")
+	setCurrent(t, home, "alpha")
+	b := panelFor(t, Options{})
+	refused := func(what string) {
+		t.Helper()
+		_, serr := b.StatusDoc()
+		_, cerr := b.Check(context.Background(), "t1")
+		_, herr := b.HintText(context.Background(), "hello")
+		_, merr := b.Course()
+		_, rerr := b.Resume(context.Background(), "m1-hello")
+		for _, err := range []error{serr, cerr, herr, merr, rerr} {
+			var le *lab.LearnerError
+			if !errors.As(err, &le) || !strings.Contains(le.Msg, "restart mira panel") {
+				t.Errorf("%s: err = %v", what, err)
+			}
+		}
+	}
+	writeActive(t, home, "ctx1", "beta", "m1-hello")
+	refused("another course's lab is active")
+
+	// Switching the current course alone changes nothing: the panel stays on the course it started with.
+	if err := os.Remove(filepath.Join(home, "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	setCurrent(t, home, "beta")
+	if m, err := b.Course(); err != nil || m.Course != "alpha" {
+		t.Errorf("after course use: %+v %v", m, err)
+	}
+
+	if code, _, errs := runApp(Options{}, "course", "add", "../testdata/courses/alpha"); code != 0 {
+		t.Fatal(errs)
+	}
+	refused("the course was upgraded")
+}
+
+func TestRootHelpHasNoRDMA(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"lab", "--help"}, {"course", "--help"}} {
+		code, out, errs := runApp(Options{}, args...)
+		if code != 0 || out == "" || strings.Contains(out, "RDMA") {
+			t.Errorf("%v: code=%d out=%q err=%q", args, code, out, errs)
+		}
 	}
 }
 

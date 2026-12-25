@@ -24,7 +24,8 @@ GO_RUN           = $(DOCKER) run --rm --user $(UID_GID) -e HOME=/tmp -e GOPATH=/
                    -v mira-go:/go -v "$(CURDIR)":/w -w /w
 
 .DEFAULT_GOAL := help
-.PHONY: help lint lint-md lint-sh lint-actions go-test go-lint go-vet-darwin go-build spdx-check rdma-compat
+.PHONY: help lint lint-md lint-sh lint-actions go-test go-lint go-vet-darwin go-build spdx-check rdma-compat \
+        docs-ref docs-ref-check
 
 help: ## Show this help
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  \033[36m%-13s\033[0m %s\n",$$1,$$2}' $(MAKEFILE_LIST)
@@ -62,6 +63,12 @@ spdx-check: ## Fail if a source file lacks an SPDX-License-Identifier header
 	  \( -name "*.go" -o -name "*.sh" -o -name "*.js" -o -name "*.css" -o -name "*.html" -o -name Makefile \) -print0 \
 	  | xargs -0 -r grep -L SPDX-License-Identifier); \
 	  if [ -n "$$missing" ]; then echo "spdx-check: missing SPDX-License-Identifier:"; echo "$$missing"; exit 1; fi'
+
+docs-ref: ## Regenerate docs/reference/ (cli.md, env.md)
+	$(GO_RUN) $(GO_IMAGE) go run ./cmd/mira gen-docs /w/docs/reference
+
+docs-ref-check: docs-ref ## Fail if docs/reference/ is not up to date
+	git diff --exit-code docs/reference
 
 # The clab-mira-rdma binary to compare against; see validation/rdma-compat/README.md.
 BASE_BIN         ?= .superpowers/rdma-base/cli/bin/mira-darwin-arm64

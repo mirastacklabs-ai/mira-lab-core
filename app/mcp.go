@@ -22,7 +22,7 @@ func (nopWriteCloser) Close() error { return nil }
 // newMCP builds `mira mcp`: the MCP tutor server on stdin/stdout. Only protocol frames go to out; logs go to stderr.
 func newMCP(o Options, st streams) *cobra.Command {
 	out := st.out
-	var dockerContext string
+	var dockerContext, courseID string
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Serve the lab tutor over MCP (stdio) for an AI harness",
@@ -31,30 +31,27 @@ func newMCP(o Options, st streams) *cobra.Command {
 			"  claude mcp add mira -- mira mcp",
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			// One course per server process: the active lab's, else the current one.
-			cat, err := openCatalog(o, os.Getenv)
-			if err != nil {
-				return err
-			}
-			bound, err := activeOrCurrent(cat, dockerContextFor(dockerContext, os.Getenv))
-			if err == nil {
-				err = usable(bound)
-			}
+			// One course per server process.
+			bound, err := bind(o, "mira mcp", dockerContext, courseID, st.err)
 			if err != nil {
 				return err
 			}
 			// stdin carries the protocol, so a confirmation prompt reads nothing and is declined.
 			engine := func(w io.Writer) (*lab.Engine, error) {
-				return newEngine(o, bound, newStreams(nil, w, st.err), dockerContext, false)
+				return newEngine(o, bound.course, newStreams(nil, w, st.err), dockerContext, false)
 			}
 			// Build one now so a bad setup fails at startup, not on the first tool call.
 			probe, err := engine(io.Discard)
 			if err != nil {
 				return err
 			}
+			id, title := bound.courseID()
 			b := &mcp.EngineBackend{
 				Labs:     probe.Labs,
 				Progress: probe.Progress,
+				CourseID: id,
+				Title:    title,
+				Stale:    bound.check,
 				NewEngine: func(w io.Writer) (*lab.Engine, error) {
 					e, err := engine(w)
 					if err != nil {
@@ -70,6 +67,7 @@ func newMCP(o Options, st streams) *cobra.Command {
 			return mcp.NewServer(b, o.Build.withDefaults().Version).Run(ctx, t)
 		},
 	}
+	cmd.Flags().StringVar(&courseID, "course", "", "course to serve when no lab is active (default: the current one)")
 	cmd.Flags().StringVar(&dockerContext, "context", "", "docker context (default: $MIRA_DOCKER_CONTEXT, colima-mira on macOS)")
 	return cmd
 }

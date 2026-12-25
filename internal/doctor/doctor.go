@@ -53,14 +53,8 @@ func Checks() []Check {
 	return []Check{
 		{"os", "Operating system", checkOS},
 		{"kernel.version", "Kernel version", checkKernelVersion},
-		{"kernel.module.rdma_rxe", "Soft-RoCE module (rdma_rxe)", moduleCheck("rdma_rxe")},
-		{"kernel.module.siw", "Soft-iWARP module (siw)", moduleCheck("siw")},
-		{"kernel.rxe_netns", "rxe network-namespace support", checkRxeNetns},
-		{"kernel.af_xdp", "AF_XDP sockets", checkAFXDP},
-		{"kernel.ebpf", "eBPF / XDP kernel config", checkEBPF},
 		{"tool.docker", "docker", toolCheck("docker", true, "install Docker Engine: https://docs.docker.com/engine/install/")},
 		{"tool.containerlab", "containerlab", toolCheck("containerlab", false, containerlabFix)},
-		{"tool.rdma", "iproute2 rdma", toolCheck("rdma", false, "sudo apt-get install iproute2")},
 		{"resources.memory", "Memory", checkMemory},
 		{"resources.cpu", "CPUs", checkCPU},
 	}

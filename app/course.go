@@ -171,7 +171,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 		return m, p, nil
 	}
 
-	root := &cobra.Command{Use: "course", Short: "Show your progress through the RDMA course", Args: cobra.NoArgs,
+	root := &cobra.Command{Use: "course", Short: "Show your progress through a course", Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			err := run(func(_ context.Context, b courseBackend, _ []string) error {
 				m, _, err := progressMap(b)

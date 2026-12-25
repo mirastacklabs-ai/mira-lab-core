@@ -47,5 +47,6 @@ jobs:
       - run: make go-test
       - run: make go-lint
       - run: make go-vet-darwin
+      - run: make docs-ref-check
       - run: make go-build
       - run: make spdx-check

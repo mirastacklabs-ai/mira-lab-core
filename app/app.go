@@ -100,7 +100,7 @@ func newRoot(o Options, p probe.Probe, st streams, tty bool) *cobra.Command {
 	out := st.out
 	root := &cobra.Command{
 		Use:           "mira",
-		Short:         "Tools for the clab-mira-rdma RDMA labs",
+		Short:         "Run Mira course labs and track your progress",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}

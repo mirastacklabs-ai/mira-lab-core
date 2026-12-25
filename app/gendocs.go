@@ -13,19 +13,23 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// newGenDocs returns the hidden `mira gen-docs <dir>` command. It writes the command reference as one Markdown page
-// (<dir>/cli.md) by walking the cobra tree, so the page cannot drift from the binary (`make docs-ref`).
+// newGenDocs returns the hidden `mira gen-docs <dir>` command. It writes the command reference (<dir>/cli.md, by
+// walking the cobra tree) and the environment reference (<dir>/env.md, from envVars), so the pages cannot drift from
+// the binary (`make docs-ref`).
 func newGenDocs(root *cobra.Command) *cobra.Command {
 	return &cobra.Command{
 		Use:    "gen-docs <dir>",
-		Short:  "Write the command reference as Markdown",
+		Short:  "Write the command and environment reference as Markdown",
 		Hidden: true,
 		Args:   cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			if err := os.MkdirAll(args[0], 0o755); err != nil {
 				return err
 			}
-			return os.WriteFile(filepath.Join(args[0], "cli.md"), []byte(renderDocs(root)), 0o644)
+			if err := os.WriteFile(filepath.Join(args[0], "cli.md"), []byte(renderDocs(root)), 0o644); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(args[0], "env.md"), []byte(renderEnvDocs()), 0o644)
 		},
 	}
 }

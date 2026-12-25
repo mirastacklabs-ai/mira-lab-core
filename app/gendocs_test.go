@@ -22,6 +22,21 @@ func TestGenDocsWritesReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(b)
+	env, err := os.ReadFile(filepath.Join(dir, "env.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "](env.md)") {
+		t.Error("cli.md does not link env.md")
+	}
+	for _, v := range envVars {
+		if n := strings.Count(string(env), "\n| "+v.cell()+" |"); n != 1 {
+			t.Errorf("env.md has %d rows for %s", n, v.Name)
+		}
+	}
+	if rows := strings.Count(string(env), "\n| ") - 1; rows != len(envVars) { // minus the header row
+		t.Errorf("env.md has %d rows, want %d", rows, len(envVars))
+	}
 	for _, want := range []string{"## `mira`", "### `mira doctor`", "#### `mira lab start`", "`--no-telemetry`"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reference lacks %q", want)
