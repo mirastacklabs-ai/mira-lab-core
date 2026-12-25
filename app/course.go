@@ -223,6 +223,7 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 			if err != nil {
 				return err
 			}
+			noteContextFallback(st.err)
 			return signals(func(ctx context.Context) error {
 				task, err := b.Resume(ctx, id, !noTelemetry)
 				if err != nil {
@@ -244,7 +245,10 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 	resume.Flags().BoolVar(&noTelemetry, "no-telemetry", false, "do not add the VictoriaMetrics and Grafana nodes")
 
 	redo := &cobra.Command{Use: "redo <task>", Short: "Reset the active lab and redo a task from a clean state", Args: cobra.ExactArgs(1),
-		RunE: runOn(true, true, func(ctx context.Context, b courseBackend, args []string) error { return b.RedoTask(ctx, args[0]) })}
+		RunE: runOn(true, true, func(ctx context.Context, b courseBackend, args []string) error {
+			noteContextFallback(st.err) // redo redeploys the lab
+			return b.RedoTask(ctx, args[0])
+		})}
 
 	export := &cobra.Command{Use: "export", Short: "Export a progress summary (markdown or JSON)", Args: cobra.NoArgs,
 		RunE: run(func(_ context.Context, b courseBackend, _ []string) error {

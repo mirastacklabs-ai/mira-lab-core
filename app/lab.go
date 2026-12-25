@@ -198,7 +198,10 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 	hint.Flags().StringVar(&checkID, "check", "", "hint for this check id instead of the first failing one")
 
 	reset := &cobra.Command{Use: "reset", Short: "Redeploy the active lab from scratch", Args: cobra.NoArgs,
-		RunE: run(func(ctx context.Context, e *lab.Engine) error { return e.Reset(ctx) })}
+		RunE: run(func(ctx context.Context, e *lab.Engine) error {
+			noteContextFallback(st.err)
+			return e.Reset(ctx)
+		})}
 
 	solution := &cobra.Command{Use: "solution", Short: "Print the worked solution (--apply runs it)", Args: cobra.NoArgs,
 		RunE: run(func(ctx context.Context, e *lab.Engine) error { return e.Solution(ctx, apply, yes) })}
@@ -259,6 +262,7 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			noteContextFallback(st.err)
 			e.Verbose = verbose
 			return signals(func(ctx context.Context) error {
 				failed := false
