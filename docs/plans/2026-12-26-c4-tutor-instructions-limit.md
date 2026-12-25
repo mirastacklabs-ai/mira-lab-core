@@ -13,7 +13,8 @@ What v0.3.2 does instead:
 - `apply` and `demo_fix` are one call, compatible with v0.3.1.
 - Both descriptions and core rule 2 say to announce before calling: what changes, that the task counts as assisted,
   how long it runs.
-- The first line of a `demo_fix` result states, server-side, that the task is assisted and how long the demo took.
+- The first line of a `demo_fix` result states, server-side, that the task is assisted and how long the demo took. Measured on the one-call build: **0 of 3** runs announced before calling `demo_fix`
+  (same course and prompt). Treat the sentence as advice the tutor may skip; the result line is what is reliable.
 - The preamble says a course cannot drop the announcement (it said "notice and confirm").
 - `mira-mcp-it` is unchanged from v0.3.1. Task 6 becomes 3 runs that report the announcement count, with no gate.
 
