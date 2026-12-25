@@ -56,6 +56,8 @@ func (e exitError) Error() string { return fmt.Sprintf("exit status %d", e.code)
 // Run executes the mira command tree with args (without argv[0]) and returns the process exit code:
 // 0 ok, exitError code as-is, 2 for any other error (printed as "mira: <err>" on stderr).
 // Colour/TTY is on only when stdout is an *os.File character device and NO_COLOR is unset.
+// Confirmation prompts (`lab solution --apply`, `course forget`) still read os.Stdin and write os.Stderr, as in
+// clab-mira-rdma; C1 threads them.
 func Run(o Options, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	f, ok := stdout.(*os.File)
 	root := newRoot(o, probe.New(), stdout, ok && isTTY(f))

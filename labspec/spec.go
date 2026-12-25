@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package labspec is the lab.yaml format shared by every Mira course.
+// Package labspec is the lab.yaml format shared by courses built on mira-lab-core.
 package labspec
 
 import (

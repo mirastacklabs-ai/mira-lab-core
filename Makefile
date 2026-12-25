@@ -54,7 +54,7 @@ go-build: ## Cross-compile mira, mira-host-exporter and mira-mcp-it (linux/amd64
 	  go build -trimpath -buildvcs=false -ldflags "-s -w" -o bin/$$c-$$os-$$arch ./cmd/$$c || exit 1; done; done
 
 spdx-check: ## Fail if a source file lacks an SPDX-License-Identifier header
-	@$(GO_RUN) $(GO_IMAGE) sh -c 'missing=$$(find . \( -name .git -o -name testdata \) -prune -o -type f \
+	@$(GO_RUN) $(GO_IMAGE) sh -c 'missing=$$(find . \( -name .git -o -name .superpowers -o -name testdata \) -prune -o -type f \
 	  \( -name "*.go" -o -name "*.sh" -o -name "*.js" -o -name "*.css" -o -name "*.html" -o -name Makefile \) -print0 \
 	  | xargs -0 -r grep -L SPDX-License-Identifier); \
 	  if [ -n "$$missing" ]; then echo "spdx-check: missing SPDX-License-Identifier:"; echo "$$missing"; exit 1; fi'

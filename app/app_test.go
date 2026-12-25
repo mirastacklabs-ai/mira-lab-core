@@ -77,7 +77,9 @@ func TestMCPCommandServesInitialize(t *testing.T) {
 	t.Setenv("MIRA_HOME", home+"/mira")
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	root := newRoot(testOptions(), stubProbe{"linux"}, outW, false)
+	o := testOptions()
+	o.Build.Version = "v9.9.9"
+	root := newRoot(o, stubProbe{"linux"}, outW, false)
 	root.SetIn(inR)
 	root.SetArgs([]string{"mcp"})
 	done := make(chan error, 1)
@@ -93,8 +95,8 @@ func TestMCPCommandServesInitialize(t *testing.T) {
 	}
 	var resp struct {
 		Result struct {
-			ServerInfo   struct{ Name string } `json:"serverInfo"`
-			Instructions string                `json:"instructions"`
+			ServerInfo   struct{ Name, Version string } `json:"serverInfo"`
+			Instructions string                         `json:"instructions"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(line, &resp); err != nil {
@@ -102,6 +104,9 @@ func TestMCPCommandServesInitialize(t *testing.T) {
 	}
 	if resp.Result.ServerInfo.Name != "mira" || resp.Result.Instructions == "" {
 		t.Errorf("serverInfo.name = %q, instructions empty = %v", resp.Result.ServerInfo.Name, resp.Result.Instructions == "")
+	}
+	if resp.Result.ServerInfo.Version != "v9.9.9" {
+		t.Errorf("serverInfo.version = %q, want v9.9.9", resp.Result.ServerInfo.Version)
 	}
 	_ = inW.Close()
 	go func() { _, _ = io.Copy(io.Discard, outR) }()
@@ -179,6 +184,14 @@ func TestRunErrorExitCode(t *testing.T) {
 	code, _, errs := runApp(Options{}, "nosuch")
 	if code != 2 || !strings.HasPrefix(errs, "mira: ") {
 		t.Errorf("code=%d stderr=%q", code, errs)
+	}
+}
+
+func TestRunPassesExitErrorCode(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no docker anywhere: doctor fails and returns an exitError
+	code, out, errs := runApp(Options{}, "doctor")
+	if code != 1 || strings.Contains(errs, "mira: ") || out == "" {
+		t.Errorf("code=%d stderr=%q out=%q", code, errs, out)
 	}
 }
 
