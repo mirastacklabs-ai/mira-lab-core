@@ -17,8 +17,7 @@ clab-mira-rdma does not depend on core; it is only read, with `git archive`.
 2. Build core's binary with the same labs and diff the two:
 
    ```sh
-   make RDMA=../clab-mira-rdma BASE=5a4552a \
-     BASE_BIN=.superpowers/rdma-base/cli/bin/mira-darwin-arm64 rdma-compat
+   make RDMA=../clab-mira-rdma BASE=5a4552a rdma-compat
    ```
 
 Set `DOCKER="docker --context <name>"` on both `make` calls if needed.

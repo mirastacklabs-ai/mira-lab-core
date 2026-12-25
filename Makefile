@@ -5,10 +5,11 @@
 DOCKER           ?= docker
 
 GO_VERSION       ?= 1.26.11
-GO_IMAGE         ?= golang:$(GO_VERSION)
-GOLANGCI_IMAGE   ?= golangci/golangci-lint:v2.15.0
-MDLINT_IMAGE     ?= davidanson/markdownlint-cli2:v0.24.2
-SHELLCHECK_IMAGE ?= koalaman/shellcheck:v0.11.0
+# Images are pinned by manifest-list digest: update tag (and GO_VERSION) and digest together.
+GO_IMAGE         ?= golang:$(GO_VERSION)@sha256:dd1390438221f8eeb6ac8d2c298a22a55a7212a09d2e66bee100f6103e036d62
+GOLANGCI_IMAGE   ?= golangci/golangci-lint:v2.15.0@sha256:fbfcfd12a6f8d7f1b97b3362ca80fc2a244d46863148c73cb88e7793af96c481
+MDLINT_IMAGE     ?= davidanson/markdownlint-cli2:v0.24.2@sha256:c768e94d8bb161c449bde28f60656929ca1f02c3010a405f65c9cac71563a889
+SHELLCHECK_IMAGE ?= koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
 ACTIONLINT_IMAGE ?= rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
 GO_TARGETS       := linux/amd64 linux/arm64 darwin/arm64
@@ -60,7 +61,7 @@ spdx-check: ## Fail if a source file lacks an SPDX-License-Identifier header
 	  if [ -n "$$missing" ]; then echo "spdx-check: missing SPDX-License-Identifier:"; echo "$$missing"; exit 1; fi'
 
 # The clab-mira-rdma binary to compare against; see validation/rdma-compat/README.md.
-BASE_BIN         ?= .superpowers/c0-scratch/base/cli/bin/mira-darwin-arm64
+BASE_BIN         ?= .superpowers/rdma-base/cli/bin/mira-darwin-arm64
 
 rdma-compat: ## Local only: build core app with clab-mira-rdma labs at BASE and diff the CLI against the BASE binary (RDMA=<dir> BASE=<sha>)
 	@if [ -z "$(RDMA)" ] || [ -z "$(BASE)" ]; then echo "usage: make RDMA=<dir> BASE=<sha> rdma-compat"; exit 2; fi
