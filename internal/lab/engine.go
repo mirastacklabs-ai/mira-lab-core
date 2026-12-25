@@ -548,7 +548,7 @@ func (e *Engine) Start(ctx context.Context, labName, nameOverride string) error 
 		return err
 	}
 	if a := st.Active[key(e.Context)]; a != nil {
-		return fmt.Errorf("lab %s is already active in this docker context; run `mira lab stop` first", a.Lab)
+		return fmt.Errorf("lab %s is already active in this docker context; run `mira lab stop` first", a.ref())
 	}
 	if cs, err := e.Clab.Containers(ctx, name); err != nil {
 		return err
@@ -608,7 +608,7 @@ func (e *Engine) Status(ctx context.Context) error {
 		return err
 	}
 	e.printf("Lab:      %s (%s)\nName:     %s\nContext:  %s\nStarted:  %s\nTask sheet: %s\n\n",
-		l.ID, l.Title, a.Name, orCurrent(a.Context), a.Started.Format(time.RFC3339), filepath.Join(e.activeDir(a), "README.md"))
+		a.ref(), l.Title, a.Name, orCurrent(a.Context), a.Started.Format(time.RFC3339), filepath.Join(e.activeDir(a), "README.md"))
 	if len(cs) == 0 {
 		e.println("No containers found; the lab may have been removed. Run `mira lab stop`, then start it again.")
 	}
@@ -616,6 +616,14 @@ func (e *Engine) Status(ctx context.Context) error {
 		e.printf("%-40s %s\n", c.Name, c.State)
 	}
 	return nil
+}
+
+// ref is how the learner reads the active lab: <course>/<lab>, or the lab alone without a course.
+func (a *Active) ref() string {
+	if a.Course == "" {
+		return a.Lab
+	}
+	return a.Course + "/" + a.Lab
 }
 
 func orCurrent(c string) string {

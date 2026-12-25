@@ -253,3 +253,18 @@ func TestSetCurrentGuardsRdmaHome(t *testing.T) {
 		t.Errorf("current written: %v", err)
 	}
 }
+
+func TestOpenRefusesLongEmbeddedContainerName(t *testing.T) {
+	id, lab := "aaaaaaaaaaaaaaaa", "m1-hello-hello-hello-x" // mira-<id>-<lab> is 44 characters
+	dir := t.TempDir()
+	copyTree(t, fixtures+"alpha/labs/m1-hello", filepath.Join(dir, lab))
+	data, err := os.ReadFile(filepath.Join(dir, lab, "lab.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, lab, "lab.yaml"), strings.Replace(string(data), "id: m1-hello", "id: "+lab, 1))
+	_, err = Open(Layout{Root: t.TempDir()}, &Embedded{ID: id, Labs: os.DirFS(dir)})
+	if err == nil || !strings.Contains(err.Error(), "embedded labs are invalid") || !strings.Contains(err.Error(), "invalid lab name") {
+		t.Errorf("err = %v", err)
+	}
+}

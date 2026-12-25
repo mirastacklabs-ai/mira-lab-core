@@ -58,7 +58,7 @@ func (e *Engine) Resume(ctx context.Context, labID string) (string, error) {
 	var p *course.Progress
 	if err == nil {
 		if a := st.Active[key(e.Context)]; a != nil {
-			err = learnerf("lab %s is already active in this docker context; run `mira lab stop` first", a.Lab)
+			err = learnerf("lab %s is already active in this docker context; run `mira lab stop` first", a.ref())
 		}
 	}
 	if err == nil {

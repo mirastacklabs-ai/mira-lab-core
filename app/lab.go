@@ -92,6 +92,10 @@ func newLab(o Options, st streams, tty bool) *cobra.Command {
 			if c != nil {
 				return lab.WriteList(out, c.Labs, asJSON)
 			}
+			if len(cat.Courses) == 0 && !asJSON {
+				_, err := fmt.Fprintln(out, noCourse(cat))
+				return err
+			}
 			// --all, or no course selected: every course, with qualified ids.
 			return lab.WriteList(out, allLabs(cat, st.err), asJSON)
 		}}

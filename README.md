@@ -13,6 +13,7 @@ telemetry and VM defaults are still those of the RDMA course (see the ledger bel
 
 Releases carry `mira` for `linux/amd64`, `linux/arm64` and `darwin/arm64`, `checksums.txt`, SPDX SBOMs and a cosign
 keyless signature of the checksums. The first release is v0.2.0 (tagged when C1 merges). Docker is required; on macOS the labs run in the `colima-mira` VM.
+The lab VM setup ships with C2; until then use a Colima profile named `mira` (docker context `colima-mira`).
 
 ```sh
 v=0.2.0 os=darwin arch=arm64
@@ -46,8 +47,8 @@ keeps progress. `course.yaml` needs `id`, `title` and `version`; `core:` (for ex
 the version of core.
 
 `mira lab panel` and `mira mcp` serve one course, chosen when they start: the active lab's, else (`mcp --course`) the
-named one, else the current one. They ask to be restarted when that stops fitting. All commands and variables are
-listed in [docs/reference/](docs/reference/).
+named one, else the current one. They ask to be restarted when that stops fitting, also when they started without a
+course and one is now available. All commands and variables are listed in [docs/reference/](docs/reference/).
 
 ## Home layout
 

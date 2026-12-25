@@ -122,11 +122,10 @@ func namedCourse(cat *catalog.Catalog, id string) (*catalog.Course, error) {
 	return c, usable(c)
 }
 
-// resolveLab finds the lab name means. Without any course it fails as a binary without labs always did.
+// resolveLab finds the lab name means. Without any course it says how to add one.
 func resolveLab(cat *catalog.Catalog, name string) (*catalog.Course, *labspec.Lab, error) {
 	if len(cat.Courses) == 0 {
-		_, err := labspec.Find(nil, name)
-		return nil, nil, err
+		return nil, nil, noCourse(cat)
 	}
 	return cat.Resolve(name)
 }

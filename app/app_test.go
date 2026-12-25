@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,6 +22,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/mirastacklabs-ai/mira-lab-core/internal/catalog"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/lab"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/panel"
 	"github.com/mirastacklabs-ai/mira-lab-core/internal/runner"
@@ -205,6 +208,36 @@ func TestMCPNoCourseIsEmpty(t *testing.T) {
 	installCopy(t)
 	if m, errMsg := readCourse(t, startMCP(t, Options{}, "--context", "ctx1")); !strings.Contains(m, `"total": 0`) {
 		t.Errorf("map %q %q", m, errMsg)
+	}
+}
+
+// A server that started without a course must not go on serving an empty curriculum once there is one.
+func TestServersRefuseOnceACourseIsAvailable(t *testing.T) {
+	installCopy(t)
+	send := startMCP(t, Options{}, "--context", "ctx1")
+	b := panelFor(t, Options{})
+	if _, err := b.Course(); err != nil {
+		t.Fatalf("nothing installed: %v", err)
+	}
+	if code, _, errs := runApp(Options{}, "course", "add", "../testdata/courses/alpha"); code != 0 {
+		t.Fatal(errs)
+	}
+	if m, errMsg := readCourse(t, send); !strings.Contains(errMsg, "a course is now available; restart mira mcp") {
+		t.Errorf("map %q err %q", m, errMsg)
+	}
+	var le *lab.LearnerError
+	if _, err := b.Course(); !errors.As(err, &le) || le.Msg != "a course is now available; restart mira panel" {
+		t.Errorf("panel: %v", err)
+	}
+}
+
+func TestPanelRefusesWhenAnActiveLabHasACourse(t *testing.T) {
+	home := installCopy(t)
+	b := panelFor(t, Options{})
+	writeActive(t, home, "ctx1", "gone", "m1-hello")
+	var le *lab.LearnerError
+	if _, err := b.Course(); !errors.As(err, &le) || le.Msg != "a course is now available; restart mira panel" {
+		t.Errorf("panel: %v", err)
 	}
 }
 
@@ -556,10 +589,10 @@ func TestRunEmbeddedNeedsID(t *testing.T) {
 func TestRunConfirmReadsStdin(t *testing.T) {
 	t.Setenv("MIRA_LAB_HOME", t.TempDir())
 	t.Setenv("NO_COLOR", "1")
-	for _, c := range []struct{ in, want string }{{"y\n", "Deleted"}, {"\n", "Nothing deleted."}} {
+	for _, c := range []struct{ in, want string }{{"y\n", "Deleted all recorded progress of course fix.\n"}, {"\n", "Nothing deleted."}} {
 		var out, errb bytes.Buffer
 		code := Run(testOptions(), []string{"course", "forget"}, strings.NewReader(c.in), &out, &errb)
-		if code != 0 || !strings.Contains(errb.String(), "Delete ALL recorded course progress? ") || !strings.Contains(out.String(), c.want) {
+		if code != 0 || !strings.Contains(errb.String(), "Delete all recorded progress of course fix? This cannot be undone. [y/N] ") || !strings.Contains(out.String(), c.want) {
 			t.Errorf("in=%q code=%d out=%q err=%q", c.in, code, out.String(), errb.String())
 		}
 	}
@@ -620,5 +653,52 @@ func TestLabStartNameHelp(t *testing.T) {
 	_, out, _ := runApp(Options{}, "lab", "start", "--help")
 	if !strings.Contains(out, "default mira-<course>-<lab-id>") {
 		t.Errorf("help: %q", out)
+	}
+}
+
+func TestNoCourseHint(t *testing.T) {
+	installCopy(t)
+	hint := "No course installed. Add one with: mira course add <dir|file.tar.gz|https-url|name>\n"
+	if code, out, errs := runApp(Options{}, "lab", "--context", "ctx1", "start", "m1"); code != 2 || out != "" || errs != "mira: "+hint {
+		t.Errorf("start: code=%d out=%q err=%q", code, out, errs)
+	}
+	if code, out, errs := runApp(Options{}, "lab", "list"); code != 0 || out != hint || errs != "" {
+		t.Errorf("list: code=%d out=%q err=%q", code, out, errs)
+	}
+	if code, out, _ := runApp(Options{}, "lab", "list", "--json"); code != 0 || out != "[]\n" {
+		t.Errorf("list --json: code=%d out=%q", code, out)
+	}
+}
+
+func TestDownloadClientBoundsHeadersNotBody(t *testing.T) {
+	const headerTimeout = 200 * time.Millisecond
+	release := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stalled" {
+			<-release
+			return
+		}
+		for range 8 { // 400 ms in all, twice the header timeout
+			_, _ = io.WriteString(w, "x")
+			w.(http.Flusher).Flush()
+			time.Sleep(50 * time.Millisecond)
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	client := downloadClient(headerTimeout)
+	client.Transport.(*http.Transport).TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	get := catalog.HTTPSGet(client)
+
+	rc, err := get(context.Background(), srv.URL+"/slow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rc.Close() }()
+	if data, err := io.ReadAll(rc); err != nil || string(data) != "xxxxxxxx" {
+		t.Errorf("slow body: %q %v", data, err)
+	}
+	if _, err := get(context.Background(), srv.URL+"/stalled"); err == nil || !strings.Contains(err.Error(), "timeout awaiting response headers") {
+		t.Errorf("stalled headers: %v", err)
 	}
 }

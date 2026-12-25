@@ -260,10 +260,9 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 
 	forget := &cobra.Command{Use: "forget [lab]", Short: "Delete recorded progress for a lab (or for all labs)", Args: cobra.MaximumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			id, what, qualified := "", "ALL recorded course progress", ""
+			id, qualified := "", ""
 			if len(args) == 1 {
 				id = args[0]
-				what = "the recorded progress of " + id
 				if strings.Contains(id, "/") {
 					qualified = id // names its course, like resume
 				}
@@ -274,6 +273,11 @@ func newCourseWith(st streams, manage []*cobra.Command, backend backendFunc, fla
 			}
 			if qualified != "" {
 				id = labID
+			}
+			course, _ := b.Course()
+			what := "all recorded progress of course " + course
+			if id != "" {
+				what = "the recorded progress of " + course + "/" + id
 			}
 			if !yes && !b.Confirm("Delete "+what+"? This cannot be undone. [y/N] ") {
 				_, err := fmt.Fprintln(out, "Nothing deleted.")
@@ -356,12 +360,26 @@ func courseText(m course.Map) string {
 	return b.String()
 }
 
+// How long `course add` waits for a server, and for a whole download. The body has no shorter limit of its own, so a
+// large course on a slow line is not cut; the installer caps its size.
+const (
+	downloadHeaderTimeout = 30 * time.Second
+	downloadDeadline      = 10 * time.Minute
+)
+
+// downloadClient bounds the TLS handshake and the wait for the response headers by d.
+func downloadClient(d time.Duration) *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSHandshakeTimeout, t.ResponseHeaderTimeout = d, d
+	return &http.Client{Transport: t}
+}
+
 // newCourseManage builds the commands on the installed courses: list, add, use and remove.
 func newCourseManage(o Options, st streams) []*cobra.Command {
 	out := st.out
 	installer := func(layout catalog.Layout) catalog.Installer {
 		i := catalog.Installer{Layout: layout, CoreVersion: coreVersion(o.Build.withDefaults(), readBuildInfo),
-			Get: catalog.HTTPSGet(&http.Client{Timeout: time.Minute}), Warn: st.err}
+			Get: catalog.HTTPSGet(downloadClient(downloadHeaderTimeout)), Warn: st.err}
 		if o.Course.Labs != nil {
 			i.EmbeddedID = o.Course.ID
 		}
@@ -395,6 +413,8 @@ func newCourseManage(o Options, st streams) []*cobra.Command {
 				return err
 			}
 			return signals(func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, downloadDeadline)
+				defer cancel()
 				res, err := installer(layout).Add(ctx, src)
 				if err != nil {
 					return err

@@ -154,7 +154,7 @@ func TestCourseForgetNeedsConfirm(t *testing.T) {
 	if string(before) != string(after) || !strings.Contains(out, "Nothing deleted") {
 		t.Errorf("file changed or no notice: %q", out)
 	}
-	if _, err := runCourse(t, b, "forget"); err != nil || !strings.Contains(b.asked, "ALL") {
+	if _, err := runCourse(t, b, "forget"); err != nil || !strings.Contains(b.asked, "all recorded progress of course fix") {
 		t.Errorf("all-forget prompt %q err %v", b.asked, err)
 	}
 	if _, err := runCourse(t, b, "forget", "m3-pfc-lossless", "--yes"); err != nil {
@@ -476,5 +476,24 @@ func TestCourseRedoUsesActiveLabsCourse(t *testing.T) {
 	code, _, errs = runApp(Options{}, "course", "--context", "ctx1", "redo", "--course", "alpha", "t1")
 	if code != 2 || !strings.Contains(errs, "--course alpha disagrees with the active lab beta/m1-hello") {
 		t.Errorf("code=%d err=%q", code, errs)
+	}
+}
+
+func TestForgetPromptNamesTheCourse(t *testing.T) {
+	for _, c := range []struct {
+		args          []string
+		asked, result string
+	}{
+		{[]string{"forget"}, "Delete all recorded progress of course fix? This cannot be undone. [y/N] ",
+			"Deleted all recorded progress of course fix.\n"},
+		{[]string{"forget", "m3-pfc-lossless"}, "Delete the recorded progress of fix/m3-pfc-lossless? This cannot be undone. [y/N] ",
+			"Deleted the recorded progress of fix/m3-pfc-lossless.\n"},
+	} {
+		b := courseFixture(t)
+		b.confirm = true
+		out, err := runCourse(t, b, c.args...)
+		if err != nil || b.asked != c.asked || out != c.result {
+			t.Errorf("%v: asked %q out %q err %v", c.args, b.asked, out, err)
+		}
 	}
 }

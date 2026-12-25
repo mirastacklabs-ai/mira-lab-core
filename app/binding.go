@@ -71,7 +71,8 @@ func (b *binding) refuse(format string, args ...any) error {
 	return &lab.LearnerError{Msg: fmt.Sprintf(format, args...) + "; restart " + b.server}
 }
 
-// check fails once another course's lab is active, or the bound course was upgraded or removed.
+// check fails once another course's lab is active, the bound course was upgraded or removed, or a server without a
+// course could now have one.
 func (b *binding) check() error {
 	layout, err := homeLayout(os.Getenv)
 	if err != nil {
@@ -81,8 +82,23 @@ func (b *binding) check() error {
 	if err != nil {
 		return err
 	}
-	id, _ := b.courseID()
-	if a := st.ActiveIn(b.dockerContext); a != nil && a.Course != "" && a.Course != id {
+	a := st.ActiveIn(b.dockerContext)
+	if b.course == nil {
+		cat, err := openCatalog(b.o, os.Getenv)
+		if err != nil {
+			return err
+		}
+		c, err := currentCourse(cat)
+		if err != nil {
+			return err
+		}
+		if c != nil || a != nil && a.Course != "" {
+			return b.refuse("a course is now available")
+		}
+		return nil
+	}
+	id := b.course.ID
+	if a != nil && a.Course != "" && a.Course != id {
 		return b.refuse("lab %s/%s is active, which is not of the course this server shows", a.Course, a.Lab)
 	}
 	if b.content == nil {

@@ -47,6 +47,9 @@ func Open(l Layout, emb *Embedded) (*Catalog, error) {
 	c := &Catalog{Layout: l}
 	if emb != nil {
 		labs, err := labspec.LoadCourse(emb.Labs, emb.ID)
+		if err == nil {
+			err = checkNames(emb.ID, labs)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("embedded labs are invalid: %w", err)
 		}
@@ -98,12 +101,20 @@ func loadLabs(dir, id string) ([]*labspec.Lab, error) {
 	if err != nil {
 		return nil, fmt.Errorf("labs: %w", err)
 	}
-	for _, l := range labs {
-		if err := lab.ValidName("mira-" + id + "-" + l.ID); err != nil {
-			return nil, fmt.Errorf("lab %s: %w", l.ID, err)
-		}
+	if err := checkNames(id, labs); err != nil {
+		return nil, err
 	}
 	return labs, nil
+}
+
+// checkNames fails on a lab whose default container name in course id is not usable.
+func checkNames(id string, labs []*labspec.Lab) error {
+	for _, l := range labs {
+		if err := lab.ValidName("mira-" + id + "-" + l.ID); err != nil {
+			return fmt.Errorf("lab %s: %w", l.ID, err)
+		}
+	}
+	return nil
 }
 
 // sourceInfo is content/source.json, written at install.
