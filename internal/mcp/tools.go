@@ -215,6 +215,12 @@ func (t *tutor) addTools(s *mcp.Server) {
 			if err := t.checkNode(in.Node); err != nil {
 				return nil, nil, err
 			}
+			select {
+			case t.shows <- struct{}{}:
+				defer func() { <-t.shows }()
+			default:
+				return nil, nil, errors.New("another show is still running; try again")
+			}
 			out, exit, err := b.Exec(withProgress(ctx, req), in.Node, argv)
 			if err != nil {
 				return nil, nil, fail(err)

@@ -583,3 +583,68 @@ func TestShowDescriptionListsPatternsInEffect(t *testing.T) {
 		}
 	}
 }
+
+// blockingExec holds every Exec until released.
+type blockingExec struct {
+	*fake
+	entered, release chan struct{}
+}
+
+func (b *blockingExec) Exec(context.Context, string, []string) (string, int, error) {
+	b.entered <- struct{}{}
+	<-b.release
+	return "done", 0, nil
+}
+
+func TestShowConcurrencyCapped(t *testing.T) {
+	b := &blockingExec{fake: newFake(), entered: make(chan struct{}, 8), release: make(chan struct{})}
+	cs := connect(t, b, nil)
+	args := map[string]any{"node": "h1", "cmd": "cat /root/results/x"}
+	show := func() (string, error) {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "show", Arguments: args})
+		if err != nil {
+			return "", err
+		}
+		return res.Content[0].(*mcp.TextContent).Text, nil
+	}
+	results := make(chan string, 3)
+	run := func() {
+		out, err := show()
+		if err != nil {
+			out = err.Error()
+		}
+		results <- out
+	}
+	wait := func(c <-chan struct{}) {
+		select {
+		case <-c:
+		case <-time.After(5 * time.Second):
+			t.Fatal("show did not reach the backend within 5s")
+		}
+	}
+	for range 2 {
+		go run()
+		wait(b.entered)
+	}
+	go run()
+	select {
+	case out := <-results:
+		if out != "another show is still running; try again" {
+			t.Errorf("third call: %q", out)
+		}
+	case <-b.entered:
+		t.Error("a third show reached the backend")
+	case <-time.After(5 * time.Second):
+		t.Error("third call neither refused nor run")
+	}
+	close(b.release)
+	for range 2 {
+		if out := <-results; out != "done" {
+			t.Errorf("held call: %q", out)
+		}
+	}
+	// The slots are free again.
+	if out, err := show(); err != nil || out != "done" {
+		t.Errorf("after release: %q %v", out, err)
+	}
+}
