@@ -237,7 +237,7 @@ func TestContextFallback(t *testing.T) {
 	}
 }
 
-func TestContextNoticeOnlyFromStartDoctorVM(t *testing.T) {
+func TestContextNoticeOnlyFromLabStartsDoctorVM(t *testing.T) {
 	installCopy(t, "alpha")
 	t.Setenv("MIRA_DOCKER_CONTEXT", "")
 	t.Setenv("MIRA_ARCH", "")
@@ -248,15 +248,26 @@ func TestContextNoticeOnlyFromStartDoctorVM(t *testing.T) {
 		notice bool
 	}{
 		{[]string{"lab", "start", "alpha/m1-hello"}, true},
+		{[]string{"course", "resume", "alpha/m1-hello"}, true},
+		{[]string{"course", "redo", "t1"}, true},
+		{[]string{"lab", "reset"}, true},
+		{[]string{"lab", "verify", "alpha/m1-hello"}, true},
 		{[]string{"doctor"}, true},
 		{[]string{"vm", "status"}, true},
 		{[]string{"vm", "up"}, false}, // it creates the VM the notice asks for
 		{[]string{"lab", "status"}, false},
+		{[]string{"lab", "check"}, false},
+		{[]string{"lab", "stop", "--force"}, false},
 		{[]string{"course"}, false},
+		{[]string{"course", "export"}, false},
 	} {
 		_, _, errs := runApp(Options{}, c.args...)
-		if got := strings.Contains(errs, "colima-mira-lab not found"); got != c.notice {
-			t.Errorf("%v: notice %v, stderr %q", c.args, got, errs)
+		want := 0
+		if c.notice {
+			want = 1
+		}
+		if got := strings.Count(errs, "colima-mira-lab not found"); got != want {
+			t.Errorf("%v: %d notices, want %d, stderr %q", c.args, got, want, errs)
 		}
 	}
 }
